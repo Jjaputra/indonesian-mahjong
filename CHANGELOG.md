@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.8.17] - 2026-12-01
+### Changed
+- Admin, Pemain: "Ganti username" is readable (it was cream on cream). Each player shows the username over the Google name, with the rename link and Dikabari badge below; emails stay on one line (full address on hover) and dates no longer wrap, so the table is easier to scan.
+- Admin on phones: a slimmer title bar, and the four tabs fit the screen ("Riwayat" instead of "Riwayat perubahan") instead of the last one being cut off.
+- Admin, Ringkasan: stat cards are grouped under Pemain and Match and fill whole rows.
+- Admin, Pengaturan: the checkboxes have a bigger tap area, and the number fields are narrower.
+
 ## [1.8.16] - 2026-12-01
 ### Fixed
 - The "Tambah jatah main" title (opened with the green + next to the energy bar) is readable again: it showed as faint cream text on the white dialog because the menu card's heading style leaked into it.

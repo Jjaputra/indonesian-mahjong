@@ -12,17 +12,38 @@
 .admin-tabs button { flex: 0 0 auto; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--brand-cream); font-weight: 700; cursor: pointer; white-space: nowrap; }
 .admin-tabs button:hover { background: rgba(255, 255, 255, 0.08); }
 .admin-tabs button.is-on { background: var(--brand-red); color: #fff; }
-.admin-tabs button:focus-visible { outline: 3px solid var(--hl); outline-offset: -3px; }
+/* Scoped under .admin so it outranks the page-wide --focus ring, which barely shows on the dark tab bar. */
+.admin .admin-tabs button:focus-visible { outline: 3px solid var(--hl); outline-offset: -3px; }
+.admin-tab-short { display: none; }
 .admin-body { display: grid; gap: 16px; width: min(100%, 1100px); margin: 0 auto; padding: 16px; }
 .admin-panel { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 2px 8px rgba(31, 42, 48, 0.05); }
 .admin-panel h2 { margin-bottom: 12px; font-size: 18px; }
 .admin .btn { min-height: 40px; }
 .admin :is(input:not([type="checkbox"]), select) { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; color: var(--text); font: inherit; }
 .admin :is(input, select, button, a):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* .mp-link is styled for the dark menu felt; on the cream admin page it needs a dark ink. */
+.admin .mp-link { color: var(--accent-strong); text-decoration: underline; text-underline-offset: 2px; opacity: 1; }
+.admin .mp-link:hover { background: var(--surface-2); }
+
+/* Phones: compact title bar, and the four tabs share the width instead of scrolling out of view. */
+@media (max-width: 600px) {
+  .admin-header { padding: 8px 12px; }
+  .admin-header h1 { font-size: 17px; }
+  .admin-header .btn { min-height: 36px; padding: 4px 12px; font-size: 13px; }
+  .admin-tabs { gap: 2px; padding: 6px 8px 0; }
+  .admin-tabs button { flex: 1 1 auto; min-height: 40px; padding: 8px 6px; font-size: 13px; }
+  .admin-tab-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .admin-tab-short { display: inline; }
+}
 
 /* Ringkasan */
-.admin-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.admin-card { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand-red); border-radius: 10px; background: var(--surface); }
+.admin-group { display: grid; gap: 8px; }
+.admin-group h2 { margin: 0; color: var(--muted); font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+/* Fixed columns so the six player cards make full rows (6, 3+3 or 2+2+2) instead of leaving orphans. */
+.admin-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1000px) { .admin-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .admin-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.admin-card { display: grid; align-content: start; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand-red); border-radius: 10px; background: var(--surface); }
 .admin-card-label { color: var(--muted); font-size: 12px; font-weight: 700; }
 .admin-card strong { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .admin-card small { color: var(--muted); font-size: 11px; }
@@ -51,9 +72,16 @@
 .admin-table th.num { text-align: right; }
 .admin-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .admin-table tbody tr:hover { background: var(--surface-2); }
-.admin-user-box { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* Avatar, then username over the Google name, then the rename link and badge under them. */
+.admin-user-box { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 2px 8px; min-width: 0; }
 .admin-user-name { min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.admin-user-name small { display: block; color: var(--muted); font-size: 12px; font-weight: 600; }
+.admin-user-extra { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.admin-user-extra .mp-link { min-height: 32px; margin-left: -6px; padding: 2px 6px; font-size: 12px; }
 .admin-email { overflow-wrap: anywhere; }
+/* Desktop: one line per email, full address on hover. */
+.admin-email span { display: block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-nowrap { white-space: nowrap; }
 .admin-avatar { display: inline-grid; flex: 0 0 32px; place-items: center; width: 32px; height: 32px; overflow: hidden; border-radius: 50%; background: var(--brand-ink); color: var(--brand-cream); font-weight: 800; }
 .admin-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .admin-badge { padding: 1px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: 11px; font-weight: 800; white-space: nowrap; }
@@ -76,6 +104,7 @@
   .admin-table td.admin-user { display: block; padding-bottom: 6px; border-bottom: 1px solid var(--line); text-align: left; }
   .admin-table td.admin-user::before { display: none; }
   .admin-table td.admin-email { text-align: right; }
+  .admin-email span { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
   .admin-pager .btn { flex: 1; padding-inline: 6px; }
   .admin-pager span { flex: 1.4; font-size: 12px; }
   .admin-toolbar { grid-template-columns: 1fr; }
@@ -88,7 +117,9 @@
 .admin-form legend { padding: 0 6px; color: var(--accent-strong); font-weight: 800; }
 .admin-field { display: grid; gap: 4px; }
 .admin-field label { display: grid; gap: 4px; font-weight: 700; }
-.admin-field label.admin-check { display: flex; align-items: center; gap: 8px; }
+.admin-field label.admin-check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+/* Numbers here are at most four digits; a full-width box reads oddly. */
+.admin .admin-field input[type="number"] { width: min(100%, 160px); }
 .admin-explain { margin: 0; color: var(--text); font-size: 13px; }
 .admin-meta { margin: 0; color: var(--muted); font-size: 12px; }
 .admin-audit-error { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 12px; color: var(--bad); font-size: 12px; font-weight: 700; }
