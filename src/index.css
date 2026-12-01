@@ -1323,7 +1323,8 @@ select {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.menu-card h2 {
+/* Card headings only: a Modal opened from inside the card (Tambah jatah main) keeps its own panel title. */
+.menu-card h2:where(:not(.panel h2)) {
   color: var(--text);
   font-size: clamp(22px, 6vw, 32px);
   letter-spacing: 0.1px;
@@ -2672,7 +2673,7 @@ select {
 .menu-logo { display: flex; justify-content: center; margin: 0 0 10px; line-height: 0; }
 .menu-logo img { display: block; width: min(100%, 420px); height: auto; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)); }
 .app.is-menu .menu-eyebrow { color: var(--brand-cream-hi); text-align: center; }
-.app.is-menu .menu-card h2 { color: #fffaf0; text-align: center; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+.app.is-menu .menu-card h2:where(:not(.panel h2)) { color: #fffaf0; text-align: center; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
 .app.is-menu .menu-card > p { max-width: none; text-align: center; }
 .app.is-menu .menu-card .muted { color: var(--brand-cream-hi); }
 .app.is-menu .menu-last { display: flex; margin: 6px auto 0; background: rgba(0, 0, 0, 0.3); border-color: rgba(243, 231, 201, 0.35); color: var(--felt-ink); }
