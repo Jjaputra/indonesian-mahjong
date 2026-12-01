@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.8.16] - 2026-12-01
+### Fixed
+- The "Tambah jatah main" title (opened with the green + next to the energy bar) is readable again: it showed as faint cream text on the white dialog because the menu card's heading style leaked into it.
+
 ## [1.8.15] - 2026-11-26
 ### Fixed
 - A long admin announcement no longer breaks the front menu: it wraps inside the screen instead of running off one side, so the menu card stays centred and the page no longer pans sideways (seen on iPad Safari).
