@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.8.17] - 2026-12-06
+### Added
+- "Giliran kamu": when it is your turn, your wind label on the felt turns yellow and says "Giliran kamu", the other seats dim a little, and your seat name and the Buang/Tarik button pulse once. When you can claim a discard, the table dims the same way and your claim buttons pulse. Other players never see your cue. Phones set to reduce motion get no pulse.
+- A tab left open after a new version is deployed now shows "Versi baru maciokYU! udah ada." with **Muat ulang**; your room seat survives the reload. Closing it hides it until the next version.
+### Changed
+- The top icons (riwayat, suara, pengaturan) have bigger tap areas: 40px wide everywhere, 40px tall on menus and 32px on the table, where the header keeps its height.
+
 ## [1.8.16] - 2026-12-01
 ### Fixed
 - The "Tambah jatah main" title (opened with the green + next to the energy bar) is readable again: it showed as faint cream text on the white dialog because the menu card's heading style leaked into it.
