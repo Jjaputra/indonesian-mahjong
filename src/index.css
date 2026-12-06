@@ -3582,3 +3582,33 @@ select {
 /* Your own head shares a centered row with the rack, so the star floats over the name's corner and adds no width. */
 .human-area .seat-head .player-with-premium { position: relative; overflow: visible; }
 .human-area .seat-head .player-premium { position: absolute; left: calc(100% - 3px); top: -6px; font-size: 10px; }
+
+/* ---------- "Giliran kamu": stage the focus, pulse once ---------- */
+/* Online only (RemoteTableView sets the class from the viewer's own actions). Opacity never blocks clicks. */
+/* The visible cue is your own wind label on the felt edge; this text is only for screen readers. */
+.your-turn-cue { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.table-felt.is-your-turn .felt-wind.felt-bottom.is-turn { background: #ffe08a; color: #3a2a00; text-shadow: none; animation: your-turn-pulse 0.4s ease-in-out 2; }
+.table-felt.is-your-turn .felt-wind.felt-bottom.is-turn::after { content: ' · Giliran kamu'; font-weight: 900; }
+.table-felt.is-your-turn .felt-wind.felt-bottom.is-turn :is(b, small) { color: inherit; }
+.table-felt.is-your-turn :is(.seat-top, .seat-left, .seat-right, .wall-counter, .felt-wind:not(.is-turn)),
+.table-felt.is-your-claim :is(.seat-top, .seat-left, .seat-right, .wall-counter, .felt-wind) { opacity: 0.6; transition: opacity 0.25s; }
+.table-felt.is-your-turn .human-area .seat-head { animation: your-turn-pulse 0.4s ease-in-out 2; }
+.table-felt:is(.is-your-turn, .is-your-claim) .action-hud .hud-btn:enabled { animation: your-turn-pulse 0.4s ease-in-out 2; }
+.table-felt.is-your-claim .action-hud .hud-btn:enabled { animation-iteration-count: 1; animation-duration: 0.7s; }
+/* `scale`, not `transform`, so it composes with each element's own transform (centred labels, pressed buttons). */
+@keyframes your-turn-pulse {
+  0%, 100% { scale: 1; filter: none; }
+  50% { scale: 1.08; filter: brightness(1.25); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-felt .human-area .seat-head, .table-felt .action-hud .hud-btn, .table-felt .felt-wind { animation: none !important; }
+}
+
+/* ---------- Header icons: a 40px hit area at every width (Fitts) ---------- */
+.header-actions .icon-btn { min-width: 40px; min-height: 40px; }
+/* The table header stays 40px tall: 32px-tall buttons with 4px header padding above and below. */
+.app.is-table.is-table .header-actions .icon-btn { min-width: 40px; min-height: 32px; padding-block: 0; }
+/* Phone landscape keeps its own 2px header padding (the one-viewport table block above). */
+@media not ((orientation: landscape) and (max-height: 500px) and (min-width: 500px)) {
+  .app.is-table.is-table .app-header { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+}

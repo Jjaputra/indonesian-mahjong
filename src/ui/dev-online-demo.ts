@@ -16,13 +16,14 @@ import { SettingsModal } from './components/SettingsModal';
 import { HistoryModal } from './components/HistoryModal';
 import { PremiumModal } from './components/PremiumModal';
 import { MatchHelpModal } from './components/MatchEnergy';
+import { UpdateBanner } from './components/UpdateBanner';
 import { AdminPage } from './components/AdminPage';
 import { CHAT_OPEN_KEY } from './components/ChatPanel';
 import { recordHand } from './match';
 import { kongPayment } from '../core/round-score';
 import { KongToast } from './components/CallToast';
 
-export const ONLINE_AUDIT_STATES = ['early', 'mid', 'late', 'melds-0', 'melds-2', 'melds-4', 'flowers', 'spectator', 'pung', 'claims', 'kong', 'warning', 'turn', 'hu', 'seri', 'final', ...[0, 50].flatMap(n => ['open', 'closed'].flatMap(c => ['open', 'closed'].map(o => `chat-${n}-${c}-options-${o}`))), 'referral', 'pick-name', 'public-list', 'public-list-empty', 'lobby', 'menu', 'menu-announcement', 'create', 'join', 'settings', 'history', 'premium', 'match-help', 'admin', 'admin-users', 'admin-settings', 'admin-audit'] as const;
+export const ONLINE_AUDIT_STATES = ['early', 'mid', 'late', 'melds-0', 'melds-2', 'melds-4', 'flowers', 'spectator', 'pung', 'claims', 'kong', 'warning', 'turn', 'hu', 'seri', 'final', ...[0, 50].flatMap(n => ['open', 'closed'].flatMap(c => ['open', 'closed'].map(o => `chat-${n}-${c}-options-${o}`))), 'referral', 'pick-name', 'public-list', 'public-list-empty', 'lobby', 'menu', 'menu-announcement', 'create', 'join', 'settings', 'history', 'premium', 'match-help', 'update', 'admin', 'admin-users', 'admin-settings', 'admin-audit'] as const;
 const noop = () => {};
 const base = 'http://localhost/__layout_fixture__';
 // Admin-set text can be any length; one unbroken token checks wrapping too.
@@ -133,7 +134,7 @@ export function OnlineAuditPreview({ search }: { search: string }) {
   else if (mode.startsWith('public-list')) content = h(PublicTables, { server: base, onJoin: noop, onCreate: noop, onBack: noop, initialRooms: Array.from({ length: mode.endsWith('empty') ? 0 : 8 }, (_, i) => ({ code: `ABC23${i}`, hostName: 'ABCDEFGHIJKL', hostPremium: i === 0, humans: 2, config: { ...DEFAULT_ROOM_CONFIG, public: true }, updatedAt: 1000 })) });
   else if (mode === 'lobby') content = h(Fragment, null, h("div", { className: "mp-account-standalone" }, account), h(RoomLobby, { connection: state, room: { ...state.room!, phase: 'lobby' }, seat: 'dong', isHost: true, onSit: noop, onStand: noop, onStart: noop, onConfig: noop, onLeave: noop, onToast: noop }));
   else if (mode === 'create' || mode === 'join') content = h(OnlineMenu, { username: 'ABCDEFGHIJKL', initialStep: mode, inviteCode: mode === 'join' ? 'ABC234' : null, busy: false, error: null, account, onCreate: noop, onJoin: noop, onBack: noop });
-  else if (['menu', 'menu-announcement', 'settings', 'history', 'premium', 'match-help'].includes(mode)) content = h(Fragment, null, h(MainMenu, { onOnline: noop }), mode === 'match-help' ? h('section', { className: 'menu-card', style: { display: 'contents' } }, h(MatchHelpModal, { onClose: noop })) : mode === 'settings' ? h(SettingsModal, { settings: DEFAULT_SETTINGS, onSave: noop, onClose: noop }) : mode === 'history' ? h(HistoryModal, { history, onDelete: noop, onClear: noop, onClose: noop }) : mode === 'premium' ? h(PremiumModal, { onClose: noop }) : null);
+  else if (['menu', 'menu-announcement', 'settings', 'history', 'premium', 'match-help', 'update'].includes(mode)) content = h(Fragment, null, h(MainMenu, { onOnline: noop }), mode === 'update' ? h(UpdateBanner, { onReload: noop, onClose: noop }) : mode === 'match-help' ? h('section', { className: 'menu-card', style: { display: 'contents' } }, h(MatchHelpModal, { onClose: noop })) : mode === 'settings' ? h(SettingsModal, { settings: DEFAULT_SETTINGS, onSave: noop, onClose: noop }) : mode === 'history' ? h(HistoryModal, { history, onDelete: noop, onClear: noop, onClose: noop }) : mode === 'premium' ? h(PremiumModal, { onClose: noop }) : null);
   else content = h(RemoteTableView, { table, state, optionsOpen, onOptionsOpenChange: setOptionsOpen, onLeave: noop });
   return h('div', { 'data-layout-audit': mode, style: { display: 'contents' } }, content,
     mode === 'flowers' ? h(KongToast, { payments: state.view!.liveKong, ms: 3600000 }) : null);

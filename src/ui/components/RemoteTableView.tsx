@@ -186,6 +186,13 @@ export interface RemoteTableViewProps {
   onLeave: () => void;
 }
 
+/** Which decision the viewer owns, from their own actions only (what the HUD enables); never for spectators or finished hands. */
+export function focusKind(actions: { canDraw: boolean; canDiscard: boolean; claim?: unknown }, spectator: boolean, finished: boolean): 'turn' | 'claim' | null {
+  if (spectator || finished) return null;
+  if (actions.claim) return 'claim';
+  return actions.canDraw || actions.canDiscard ? 'turn' : null;
+}
+
 export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange, onLeave }: RemoteTableViewProps) {
   const remote = useMemo(() => new RemoteController(table), [table]);
   const controller = asGameController(remote);
@@ -218,10 +225,11 @@ export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange
   const pos = seatPositions(remote.humanSeat);
   const config = state.room?.config;
   const kimEnabled = config ? config.kimMode !== 'off' : !!view.kimFace;
+  const focus = focusKind(actions, spectator, finished);
   return (
     <>
       <KongToast key={`${view.match.startedAt}:${handNo}`} payments={view.liveKong ?? []} nameOf={seat => seatName(table, seat)} skipExisting />
-      <main className="table-felt is-online">
+      <main className={`table-felt is-online${focus ? ` is-your-${focus}` : ''}`}>
         <div className="online-table-connection"><ConnectionIndicator {...state} /></div>
         <Countdown table={table} state={state} />
         {view.kimFace && <div className="kim-indicator">Kim: {tileText({ ...view.kimFace, id: 'kim-indicator', isKim: false })}</div>}
@@ -260,7 +268,7 @@ export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange
         <div className="seat-bottom">
           <HumanArea controller={controller} actions={actions} selectedId={selectedId} onSelect={setSelectedId}
             names={spectator ? spectatorBottomNames(table) : names} facedown={spectator}
-            hud={spectator ? undefined : <ActionHud controller={controller} actions={actions} selectedId={selectedId} onSelect={setSelectedId} names={names} />} />
+            hud={spectator ? undefined : <ActionHud cue={focus === 'turn'} controller={controller} actions={actions} selectedId={selectedId} onSelect={setSelectedId} names={names} />} />
           {finished && !resultOpen && !standingsOpen && (
             <button type="button" className="btn btn-gold result-reopen" onClick={() => view.matchOver ? showStandings() : setResultOpen(true)}>{view.matchOver ? 'Lihat klasemen akhir' : 'Lihat hasil game'}</button>
           )}

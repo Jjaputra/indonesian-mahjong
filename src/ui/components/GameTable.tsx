@@ -521,12 +521,15 @@ export function ActionHud({
   selectedId,
   onSelect,
   names = PLAYER_NAME,
+  cue,
 }: {
   controller: GameController;
   actions: HumanActions;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   names?: SeatNames;
+  /** Online: it is this viewer's turn; shows the "Giliran kamu" cue above the buttons (read once by screen readers). */
+  cue?: boolean;
 }) {
   const claim = actions.claim;
   const coach = coachFor({ controller, actions, selectedId });
@@ -542,6 +545,7 @@ export function ActionHud({
 
   return (
     <div className="action-hud" role="toolbar" aria-label="Aksi">
+      {cue && <p className="your-turn-cue" role="status">Giliran kamu</p>}
       {claim && (
         <div className="claim-banner">
           {claim.isPromotedKong ? 'Chiong Kong?' : 'Klaim buangan'} {names[claim.discarder]}: <TileView tile={claim.tile} size="sm" />

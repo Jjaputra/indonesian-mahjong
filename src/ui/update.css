@@ -1,0 +1,26 @@
+.update-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 16px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #d9bd72;
+  border-radius: 12px;
+  background: #fff6dc;
+  color: #302816;
+  box-shadow: 0 4px 18px #0004;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.update-banner-copy { flex: 1; min-width: 0; }
+.update-banner-copy strong { display: block; font-size: inherit; }
+.update-banner-copy small { display: block; margin-top: 3px; font-size: 11px; }
+.update-banner button { flex: none; cursor: pointer; font: inherit; }
+.update-banner-reload { min-height: 36px; padding: 7px 12px; border: 0; border-radius: 7px; background: #285b40; color: #fff; white-space: nowrap; }
+.update-banner-close { align-self: flex-start; min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 18px !important; }
+.update-banner button:focus-visible { outline: 2px solid #285b40; outline-offset: 2px; }
