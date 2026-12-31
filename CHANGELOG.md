@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [1.8.18] - 2027-01-01
+### Added
+- An invite link pasted in WhatsApp now shows a preview picture, title and description.
+- "Memuat…" shows while the game is still loading, instead of a black screen.
+### Fixed
+- A wrong or expired invite link now says the room can't be found, instead of "Menyambung ulang…" forever.
+- After a phone sleeps, a dead connection is noticed within about 5 seconds and reconnects by itself, so taps are no longer lost.
+- While a claim window is open, nothing sent to the other players depends on whether someone (a player or a bot) can claim or has already answered.
+- A room without bots goes back to the lobby when a player leaves during the seat dice, and the host is not charged a match.
+- If the host's connection dies without closing, another player becomes host.
+- A returning spectator no longer loses a seat in another room or gets past the limit of 8 spectators.
+- "Lanjut" from an earlier hand can't skip the next result screen.
+- Deleting an account also removes its daily share records and username change entries.
+### Changed
+- The room server does about half the work per move, with limits against connection flooding and rapid seat or settings changes.
+- Browser security headers on maciokyu.com. Smaller logos, and the admin page loads separately. Deploy secrets reach only the deploy steps in CI.
+
 ## [1.8.17] - 2026-12-06
 ### Added
 - "Giliran kamu": when it is your turn, your wind label on the felt turns yellow and says "Giliran kamu", the other seats dim a little, and your seat name and the Buang/Tarik button pulse once. When you can claim a discard, the table dims the same way and your claim buttons pulse. Other players never see your cue. Phones set to reduce motion get no pulse.

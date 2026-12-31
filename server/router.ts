@@ -8,6 +8,8 @@ interface RoomNamespace {
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
 export interface Env extends AuthEnv {
+  ROOM_RECONNECT_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
+  ROOM_ACCESS_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   AUTH_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   ROOMS: RoomNamespace;
   ROOM_CREATION_LIMITER: { limit(input: { key: string }): Promise<{ success: boolean }> };
@@ -23,6 +25,19 @@ export function roomCode(): string {
   }
   return code;
 }
+// This module also compiles in browser tests without Workers globals.
+declare const WebSocketPair: new () => { 0: WebSocket; 1: WebSocket & { accept(): void } };
+export function rejectSocket(request: Request, code: 'login_required' | 'rate_limited' | 'room_not_found' | 'room_full', message: string): Response {
+  if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
+    return Response.json({ code, message }, { status: code === 'room_not_found' ? 404 : code === 'login_required' ? 401 : 429 });
+  const pair = new WebSocketPair();
+  pair[1].accept();
+  pair[1].send(JSON.stringify({ type: 'error', code, message }));
+  // Both client generations back off on 1013 and stop on 4003 without forgetting the seat.
+  pair[1].close(code === 'room_not_found' || code === 'login_required' ? 4003 : 1013, message);
+  const headers = request.headers.get('Sec-WebSocket-Protocol')?.startsWith('maciokyu-auth,') ? { 'Sec-WebSocket-Protocol': 'maciokyu-auth' } : {};
+  return new Response(null, { status: 101, webSocket: pair[0], headers } as ResponseInit);
+}
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get('Origin');
@@ -30,7 +45,12 @@ export default {
     const cors = { 'Access-Control-Allow-Origin': origin!, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+    const match = /^\/rooms\/([^/]+)\/ws$/.exec(url.pathname);
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+    const retryMessage = 'Terlalu sering mencoba. Tunggu semenit, lalu coba lagi.';
     if (request.method === 'GET' && url.pathname === '/rooms/public') {
+      if (env.ROOM_ACCESS_LIMITER && !(await env.ROOM_ACCESS_LIMITER.limit({ key: 'list:' + ip })).success)
+        return Response.json({ code: 'rate_limited', message: retryMessage }, { status: 429, headers: { ...cors, 'Retry-After': '60' } });
       const statement = env.DB?.prepare('SELECT code,host_name,host_premium,humans,config,updated_at FROM public_rooms WHERE updated_at>? ORDER BY updated_at DESC LIMIT 30').bind(Date.now() - 2 * 3600000);
       const rows = statement && await (statement as typeof statement & { all<T>(): Promise<{ results: T[] }> }).all<{ code: string; host_name: string; host_premium: number; humans: number; config: string; updated_at: number }>();
       return Response.json({ rooms: (rows?.results ?? []).map(r => ({ code: r.code, hostName: r.host_name, hostPremium: !!r.host_premium, humans: r.humans, config: JSON.parse(r.config), updatedAt: r.updated_at })) }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
@@ -87,9 +107,16 @@ export default {
       }
       return Response.json({ code: 'server_busy', message: 'Server lagi sibuk. Coba lagi bentar lagi.' }, { status: 503, headers: cors });
     }
-    const match = /^\/rooms\/([^/]+)\/ws$/.exec(url.pathname);
+
     if (request.method === 'GET' && match && isRoomCode(match[1]!)) {
       const user = await resolveUser(request, env);
+      // Only a verified account gets its own budget, independent of other phones behind the same NAT.
+      const limiter = user ? env.ROOM_RECONNECT_LIMITER : env.ROOM_ACCESS_LIMITER;
+      const key = user ? 'account:' + user.id : 'anonymous:' + ip;
+      if (limiter && !(await limiter.limit({ key })).success) return rejectSocket(request, 'rate_limited', retryMessage);
+      if (!user && settings.loginRequired && request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
+        return Response.json({ code: 'room_not_found', message: 'Room nggak ketemu. Cek lagi kodenya atau minta link baru.' }, { status: 404, headers: cors });
+      if (!user && settings.loginRequired) return rejectSocket(request, 'login_required', 'Masuk pakai Google dulu buat main online.');
       const headers = new Headers(request.headers);
       headers.delete('X-User-Id'); headers.delete('X-Session-Hash');
       if (user) { headers.set('X-User-Id', user.id); headers.set('X-Session-Hash', await tokenHash(sessionToken(request)!)); }

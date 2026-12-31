@@ -53,6 +53,7 @@ export class Connection {
   private attempt = 0;
   private retryTimer: unknown = null;
   private pingTimer: unknown = null;
+  private silenceTimer: unknown = null;
   private lateTimer: unknown = null;
   private latencyMs: number | null = null;
   private pingSentAt: number | null = null;
@@ -110,7 +111,10 @@ export class Connection {
   /** Ask the server to resend room + view on the live socket, or reconnect now when there is none. */
   resync(): void {
     if (this.status === 'stopped') return;
-    if (this.status === 'open' && this.socket) this.send({ type: 'resync' });
+    if (this.status === 'open' && this.socket) {
+      this.send({ type: 'resync' });
+      this.ping();
+    }
     else { this.attempt = 0; this.connect(); }
   }
 
@@ -126,6 +130,11 @@ export class Connection {
   }
 
   private receive(message: ServerMessage): void {
+    // Any incoming frame proves that the socket is alive.
+    if (this.silenceTimer !== null) {
+      this.timers.clear(this.silenceTimer);
+      this.silenceTimer = null;
+    }
     if (message.type === 'welcome') {
       this.offset = clockOffset(message.serverNow, this.now());
       this.attempt = 0;
@@ -177,6 +186,18 @@ export class Connection {
         this.options.onQuality?.(this.latencyMs, true);
       }, 1000);
     }
+    if (this.silenceTimer === null) {
+      const sent = this.now();
+      this.silenceTimer = this.timers.set(() => {
+        this.silenceTimer = null;
+        // Timers can wake before queued network events after a phone sleeps.
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (this.now() - sent > 7000) { this.ping(); return; }
+        this.stopPing();
+        this.dropSocket();
+        this.scheduleRetry();
+      }, 5000);
+    }
     this.send({ type: 'ping' });
   }
 
@@ -186,6 +207,7 @@ export class Connection {
 
   private stopPing(): void {
     this.clearLateTimer();
+    if (this.silenceTimer !== null) { this.timers.clear(this.silenceTimer); this.silenceTimer = null; }
     if (this.pingTimer !== null) { this.timers.clear(this.pingTimer); this.pingTimer = null; }
     this.pingSentAt = null;
   }

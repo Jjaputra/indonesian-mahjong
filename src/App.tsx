@@ -1,10 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { History, Settings, Volume2, VolumeX } from 'lucide-react';
 import { AudioSettingsWriter, AudioQuickMute, backgroundMusic, soundEffects } from './audio';
 import { clearGameHistory, deleteGameRecord, loadGameHistory, loadSettings, updateSettings, getStorage, type GameSettings, type StorageLike } from './storage';
 import { HistoryModal } from './ui/components/HistoryModal';
 import { SettingsModal } from './ui/components/SettingsModal';
-import { AdminPage } from './ui/components/AdminPage';
 import { MainMenu } from './ui/components/MainMenu';
 import { OnlineScreen } from './ui/components/OnlineScreen';
 import type { OnlineStep } from './ui/components/OnlineMenu';
@@ -14,9 +13,29 @@ import { useScreenWakeLock } from './ui/wake-lock';
 import { usePhoneLandscape } from './ui/components/ChatPanel';
 import { releaseVersion } from './ui/release';
 import { UpdateNotice } from './ui/components/UpdateBanner';
-import logoSmall from './assets/brand/maciokyu-logo-sm.png';
+import logoSmall from './assets/brand/maciokyu-logo-sm.webp?no-inline';
 
 type View = 'menu' | 'table' | 'online';
+
+const AdminPage = lazy(() => import('./ui/components/AdminPage').then(module => ({ default: module.AdminPage })));
+
+export class AdminErrorBoundary extends Component<{ children: ReactNode; onReload?: () => void }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="main-menu">
+        <section className="menu-card admin-settings" role="alert">
+          <p>Halaman admin gagal dimuat. Cek koneksi, lalu muat ulang.</p>
+          <div className="menu-choices">
+            <button type="button" className="btn btn-primary" onClick={() => (this.props.onReload ?? (() => window.location.reload()))()}>Muat ulang</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+}
 
 const OnlineAuditPreview = import.meta.env.DEV ? lazy(async () => {
   const module = await import('./ui/dev-online-demo');
@@ -139,7 +158,15 @@ export function App() {
   const onlineAudit = import.meta.env.DEV && showDemo && new URLSearchParams(window.location.search).get('demo') === 'online';
   const auditState = onlineAudit ? new URLSearchParams(window.location.search).get('state') ?? 'early' : '';
   const auditMenu = onlineAudit && /^(public-list|lobby|menu|create|join|settings|history|premium|match-help|admin|update)/.test(auditState);
-  if (mpServer && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('admin') === '1') return <AdminPage server={mpServer} />;
+  if (mpServer && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('admin') === '1') {
+    return (
+      <AdminErrorBoundary>
+        <Suspense fallback={<main className="main-menu"><section className="menu-card admin-settings" role="status"><p>Memuat halaman admin…</p></section></main>}>
+          <AdminPage server={mpServer} />
+        </Suspense>
+      </AdminErrorBoundary>
+    );
+  }
   return (
     <div className={appClass(onlineTable || (showDemo && !auditMenu) ? 'table' : 'menu', onlineAudit ? auditState.endsWith('options-open') : optionsOpen)}>
       <header className="app-header">

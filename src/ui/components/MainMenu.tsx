@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
-import logo from '../../assets/brand/maciokyu-logo.png';
+import logo from '../../assets/brand/maciokyu-logo.webp?no-inline';
 import { useConfig } from '../../net/config';
 import { useAccount } from '../../net/auth';
 import { PremiumModal } from './PremiumModal';

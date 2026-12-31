@@ -1,13 +1,13 @@
 import { readSettings } from './settings';
 import { countMatch, remaining, type User } from './auth';
-import type { Env } from './router';
+import { rejectSocket, type Env } from './router';
 import { Room, type RoomData, type Socket } from './room';
 export { default } from './router';
 
 
 export class RoomDO implements DurableObject {
   private room!: Room;
-  private accountRoomsSignature?: string;
+  private accountRooms?: { code: string; bucket: number; seats: Map<string, string> };
   private publicRoomsSignature?: string;
   private peers = new Map<string, WebSocket>();
   constructor(private ctx: DurableObjectState, env: Env) {
@@ -59,21 +59,24 @@ export class RoomDO implements DurableObject {
               else if (this.publicRoomsSignature !== '') await env.DB.prepare('DELETE FROM public_rooms WHERE code=?').bind(data.code).run();
               this.publicRoomsSignature = publicSignature;
             }
-            // Unchanged seats skip the D1 rewrite; the 10-minute bucket still rewrites now and then, so a row another room overwrote heals.
-            const signature = JSON.stringify([Math.floor(Date.now() / 600_000), data.code, data.creatorPending ? data.creatorUserId ?? null : null,
-              Object.values(data.people).filter(p => p.userId && p.seat).map(p => [p.userId, p.seat]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))]);
-            if (signature === this.accountRoomsSignature) return;
-            const statements = [env.DB.prepare('DELETE FROM account_rooms WHERE code=?').bind(data.code)];
-            if (data.creatorPending && data.creatorUserId)
-              statements.push(env.DB.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,seat=excluded.seat,last_activity=excluded.last_activity').bind(data.creatorUserId, data.code, 'dong', data.lastActivity));
-            for (const p of Object.values(data.people)) if (p.userId && p.seat)
-              statements.push(env.DB.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,seat=excluded.seat,last_activity=excluded.last_activity').bind(p.userId, data.code, p.seat, data.lastActivity));
-            await env.DB.batch(statements);
-            this.accountRoomsSignature = signature;
+            // Reconcile fully on wake and every ten minutes. Between refreshes only write changed accounts.
+            const bucket = Math.floor(Date.now() / 600_000);
+            const previous = this.accountRooms?.code === data.code && this.accountRooms.bucket === bucket ? this.accountRooms.seats : null;
+            const seats = new Map<string, string>();
+            if (data.creatorPending && data.creatorUserId) seats.set(data.creatorUserId, 'dong');
+            for (const p of Object.values(data.people)) if (p.userId && p.seat) seats.set(p.userId, p.seat);
+            const statements = [];
+            if (!previous) statements.push(env.DB.prepare('DELETE FROM account_rooms WHERE code=?').bind(data.code));
+            else for (const id of previous.keys()) if (!seats.has(id))
+              statements.push(env.DB.prepare('DELETE FROM account_rooms WHERE user_id=? AND code=?').bind(id, data.code));
+            for (const [id, seat] of seats) if (previous?.get(id) !== seat)
+              statements.push(env.DB.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,seat=excluded.seat,last_activity=excluded.last_activity').bind(id, data.code, seat, data.lastActivity));
+            if (statements.length) await env.DB.batch(statements);
+            this.accountRooms = { code: data.code, bucket, seats };
           }
         },
         deleteAll: async () => {
-          this.accountRoomsSignature = undefined;
+          this.accountRooms = undefined;
           this.publicRoomsSignature = undefined;
           if (env.DB && this.room.data) await env.DB.prepare('DELETE FROM public_rooms WHERE code=?').bind(this.room.data.code).run();
           if (env.DB && this.room.data) await env.DB.prepare('DELETE FROM account_rooms WHERE code=?').bind(this.room.data.code).run();
@@ -81,9 +84,18 @@ export class RoomDO implements DurableObject {
         },
         setAlarm: async at => { if (at === null) await ctx.storage.deleteAlarm(); else await ctx.storage.setAlarm(at); },
         send: (s, m) => this.peers.get(s.id)?.send(JSON.stringify(m)),
-        close: (s, reason) => { this.peers.get(s.id)?.close(reason === 'replaced' ? 4001 : reason === 'reconnected' ? 4003 : 4002, reason === 'replaced' ? 'Room ini dibuka di tab atau HP lain.' : reason === 'reconnected' ? 'Koneksi diperbarui.' : reason === 'kicked' ? 'Kamu dikeluarkan dari room ini.' : 'Room ditutup.'); this.peers.delete(s.id); },
+        close: (s, reason) => {
+          const [code, message] = reason === 'hello_timeout' ? [4000, 'Waktu sambungan habis.']
+            : reason === 'replaced' ? [4001, 'Room ini dibuka di tab atau HP lain.']
+            : reason === 'reconnected' ? [4003, 'Koneksi diperbarui.']
+            : reason === 'login_required' ? [4003, 'Masuk lagi dulu.']
+            : [4002, reason === 'kicked' ? 'Kamu dikeluarkan dari room ini.' : 'Room ditutup.'];
+          this.peers.get(s.id)?.close(code, message);
+          this.peers.delete(s.id);
+        },
         attach: s => this.peers.get(s.id)?.serializeAttachment(s),
       }, await ctx.storage.get<RoomData>('room') ?? null, sockets);
+      if (sockets.some(s => !s.token) || this.room.data?.session?.state.phase === 'CLAIM_WINDOW') await this.room.armPending();
     });
   }
   async fetch(request: Request): Promise<Response> {
@@ -98,13 +110,14 @@ export class RoomDO implements DurableObject {
       const seated = this.room.data && (Object.values(this.room.data.people).some(p => p.userId === userId && p.seat) || (this.room.data.creatorPending && this.room.data.creatorUserId === userId));
       return Response.json(seated ? { code: this.room.data!.code, phase: this.room.info().phase } : null);
     }
-    if (!this.room.data) return Response.json({ code: 'room_not_found', message: 'Room nggak ketemu. Cek lagi kodenya atau minta link baru.' }, { status: 404 });
+    if (!this.room.data) return rejectSocket(request, 'room_not_found', 'Room nggak ketemu. Cek lagi kodenya atau minta link baru.');
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket diperlukan.', { status: 426 });
-    if (this.peers.size >= 32) return new Response('Room penuh. Coba lagi nanti.', { status: 429 });
+    if (this.peers.size >= 32) return rejectSocket(request, 'room_full', 'Room penuh. Coba lagi nanti.');
     const pair = new WebSocketPair();
     const socket: Socket = { id: crypto.randomUUID(), lastActivity: Date.now(), userId: request.headers.get('X-User-Id') ?? undefined, sessionHash: request.headers.get('X-Session-Hash') ?? undefined };
     this.ctx.acceptWebSocket(pair[1]); pair[1].serializeAttachment(socket);
     this.peers.set(socket.id, pair[1]); this.room.connect(socket);
+    await this.room.armPending();
     return new Response(null, { status: 101, webSocket: pair[0], headers: request.headers.get('Sec-WebSocket-Protocol')?.startsWith('maciokyu-auth,') ? { 'Sec-WebSocket-Protocol': 'maciokyu-auth' } : {} });
   }
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

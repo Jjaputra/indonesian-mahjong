@@ -77,7 +77,7 @@ export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, o
         <p className="mp-code" aria-label={`Kode room ${room.code.split('').join(' ')}`}>{room.code}</p>
         <div className="mp-share">
           <button type="button" className="btn btn-gold" onClick={share}><Share2 size={16} aria-hidden="true" /> Bagikan</button>
-          <button type="button" className="btn btn-gold" onClick={() => window.open(whatsAppUrl(text), '_blank', 'noopener')}><MessageCircle size={16} aria-hidden="true" /> WhatsApp</button>
+          <button type="button" className="btn btn-gold" onClick={() => window.open(whatsAppUrl(text), '_blank', 'noopener,noreferrer')}><MessageCircle size={16} aria-hidden="true" /> WhatsApp</button>
         </div>
 
         <ul className="mp-seats" aria-label="Kursi">

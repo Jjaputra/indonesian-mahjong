@@ -180,6 +180,8 @@ describe('server review regressions', () => {
     h.rebuild(); h.now = hostExpiry; await h.room.alarm();
     expect(h.close).toHaveBeenCalledWith(host); expect(h.close).not.toHaveBeenCalledWith(peer);
     expect(h.room.data).not.toBeNull(); expect(h.writes).toHaveBeenCalledTimes(writes + 1);
+    expect(h.alarm).toBe(hostExpiry + 60001);
+    h.now = h.alarm; await h.room.alarm(); expect(h.room.data!.host).toBe((peer as Socket).token);
     h.now = h.alarm; await h.room.alarm(); expect(h.room.data).toBeNull();
   });
   it('closes an anonymous idle peer without writing while a joined peer remains active', async () => {
@@ -187,7 +189,7 @@ describe('server review regressions', () => {
     h.now += DAY / 2; await h.send(host, { type: 'ping' });
     const writes = h.writes.mock.calls.length;
     h.now = 1000 + DAY; await h.room.alarm();
-    expect(h.close).toHaveBeenCalledWith(anonymous); expect(h.close).not.toHaveBeenCalledWith(host);
+    expect(h.close).toHaveBeenCalledWith(anonymous, 'hello_timeout'); expect(h.close).not.toHaveBeenCalledWith(host);
     expect(h.writes).toHaveBeenCalledTimes(writes); expect(h.room.data).not.toBeNull();
   });
   it('limits room creation by CF client IP before any DO creation and preserves CORS', async () => {

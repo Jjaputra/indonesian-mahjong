@@ -108,8 +108,8 @@ export async function authRoute(request: Request, env: AuthEnv, cors: Record<str
   const settings = await readSettings(env);
   const allowance = async (user: User, createCode = false) => {
     const now = Date.now(), db = env.DB!;
-    const row = await db.prepare('SELECT referral_code AS referralCode,bonus_matches AS bonusMatches,(SELECT COUNT(*) FROM users WHERE referred_by=?) AS referrals,(SELECT COUNT(*) FROM share_days WHERE user_id=? AND wib_day=?) AS shared FROM users WHERE id=?').bind(user.id, user.id, wibDay(now), user.id).first<{ referralCode: string | null; bonusMatches: number; referrals: number; shared: number }>();
-    return { referralCode: createCode ? await referralCode(db, user.id) : row?.referralCode, bonusMatches: row?.bonusMatches ?? 0, referrals: row?.referrals ?? 0, sharedToday: !!row?.shared, admin: (env.ADMIN_USER_IDS ?? '').split(',').map(s => s.trim()).includes(user.id), dailyMatchLimit: settings.dailyMatchLimit, resetAt: resetAt(now), serverNow: now, remainingMatches: await remaining(db, user, now, settings.dailyMatchLimit) };
+    const row = await db.prepare('SELECT referral_code AS referralCode,bonus_matches AS bonusMatches,(SELECT COUNT(*) FROM users WHERE referred_by=?) AS referrals,(SELECT COUNT(*) FROM daily_matches WHERE user_id=? AND wib_day=? AND charged_bonus=0) AS used,(SELECT COUNT(*) FROM share_days WHERE user_id=? AND wib_day=?) AS shared FROM users WHERE id=?').bind(user.id, user.id, wibDay(now), user.id, wibDay(now), user.id).first<{ used: number; referralCode: string | null; bonusMatches: number; referrals: number; shared: number }>();
+    return { referralCode: createCode ? await referralCode(db, user.id) : row?.referralCode, bonusMatches: row?.bonusMatches ?? 0, referrals: row?.referrals ?? 0, sharedToday: !!row?.shared, admin: (env.ADMIN_USER_IDS ?? '').split(',').map(s => s.trim()).includes(user.id), dailyMatchLimit: settings.dailyMatchLimit, resetAt: resetAt(now), serverNow: now, remainingMatches: user.premium ? null : Math.max(0, settings.dailyMatchLimit + (row?.shared ?? 0) - (row?.used ?? 0)) + (row?.bonusMatches ?? 0) };
   };
   if (request.method === 'POST' && ['/auth/google', '/auth/facebook'].includes(path)) {
     if (path.endsWith('facebook') && !settings.facebookEnabled) return respond({ message: 'Masuk pakai Facebook belum tersedia.' }, 404);
@@ -184,7 +184,11 @@ export async function authRoute(request: Request, env: AuthEnv, cors: Record<str
     return respond({ ok: true });
   }
   if (request.method === 'DELETE' && path === '/me') {
-    await env.DB.batch(['DELETE FROM sessions WHERE user_id=?', 'DELETE FROM daily_matches WHERE user_id=?', 'DELETE FROM account_rooms WHERE user_id=?', 'DELETE FROM users WHERE id=?'].map(sql => env.DB!.prepare(sql).bind(user.id)));
+    await env.DB.batch([
+      ...['sessions', 'daily_matches', 'account_rooms', 'share_days'].map(table => env.DB!.prepare(`DELETE FROM ${table} WHERE user_id=?`).bind(user.id)),
+      env.DB.prepare('DELETE FROM setting_changes WHERE key=?').bind('username:' + user.id),
+      env.DB.prepare('DELETE FROM users WHERE id=?').bind(user.id),
+    ]);
     return respond({ ok: true }, 200, { 'Set-Cookie': cookie('', 0) });
   }
   return respond({ message: 'Nggak ketemu.' }, 404);
