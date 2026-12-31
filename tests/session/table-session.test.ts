@@ -4,6 +4,8 @@ import { TableSession, type SerializedSession } from '../../src/session';
 import { getPreset } from '../../src/storage';
 import { SEAT_ORDER, sortTiles } from '../../src/core/tiles';
 import type { Seat, Tile } from '../../src/core/types';
+import * as game from '../../src/core/game-engine';
+import { createCompleteTileSet } from '../../src/core/tiles';
 import { GameEngine } from '../../src/core/game-engine';
 
 const humans = { dong: 'human', nan: 'human', xi: 'human', bei: 'human' } as const;
@@ -479,4 +481,51 @@ describe('uniform discard reveal', () => {
     clock++; expect(s.resolveReveal()).toBe(true);
     expect(s.viewFor(null).phase).toBe('ACTION_DECISION');
   });
+});
+
+it('matches the full Pao Chin search over 200 deals with Kim and bonus tiles', () => {
+  const probes = createCompleteTileSet();
+  let kim = false, bonus = false;
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = new TableSession({ settings: { ...getPreset('tournament'), kimEnabled: true, kimMode: 'dedicated' }, seats: humans, seed, now });
+    const spy = seed === 1 ? vi.spyOn(game, 'canFormWinningHand') : null;
+    const { hand, legal, players } = s.viewFor('dong');
+    if (spy) {
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(count).toBeLessThanOrEqual(43 * hand.length + 1);
+    }
+    kim ||= hand.some(t => t.isKim);
+    bonus ||= players.dong.flowers.length > 0;
+    const expected = hand.some(tile => legal!.discardableTileIds.includes(tile.id)
+      && probes.some(probe => game.canFormWinningHand(hand.filter(t => t.id !== tile.id).concat(probe), true)));
+    expect(legal!.canPaoChin, String(seed)).toBe(expected);
+  }
+  expect(kim && bonus).toBe(true);
+}, 30000);
+
+it('keeps AFK after a private pass and clears it on the next public turn action', () => {
+  const data = claimSession(['nan'], 1000).serialize();
+  data.presence.nan.afk = true;
+  let s = TableSession.deserialize(data, now);
+  expect(s.apply('nan', { type: 'pass', version: s.version }).ok).toBe(true);
+  s = TableSession.deserialize(s.serialize(), now);
+  clock += 1000; expect(s.resolveReveal()).toBe(true);
+  const view = s.viewFor('nan');
+  expect(view.currentTurn).toBe('nan'); expect(s.viewFor(null).players.nan.afk).toBe(true);
+  expect(s.apply('nan', { type: 'discard', tileId: view.legal!.discardableTileIds[0]!, version: s.version }).ok).toBe(true);
+  expect(s.viewFor(null).players.nan.afk).toBe(false);
+});
+
+it('clears AFK for the winning Pung but keeps a displaced Jia private', () => {
+  const data = claimSession(['nan', 'xi'], 1000).serialize();
+  data.presence.nan.afk = data.presence.xi.afk = true;
+  data.state.players.nan.hand.splice(0, 2, tile(1, 'jia1'), tile(2, 'jia2'));
+  const s = TableSession.deserialize(data, now);
+  expect(s.apply('nan', { type: 'claim', kind: 'jia', tileIds: ['jia1', 'jia2'], version: s.version }).ok).toBe(true);
+  expect(s.apply('xi', { type: 'claim', kind: 'pung', tileIds: ['xi-pair-a', 'xi-pair-b'], version: s.version }).ok).toBe(true);
+  clock += 1000; expect(s.resolveReveal()).toBe(true);
+  const view = s.viewFor(null);
+  expect(view.currentTurn).toBe('xi'); expect(view.players.xi.afk).toBe(false);
+  expect(view.players.nan.afk).toBe(true);
 });

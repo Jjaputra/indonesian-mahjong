@@ -40,7 +40,7 @@ export interface RoomData {
   host: string | null;
   kickedTokens?: string[];
   kickedUsers?: string[];
-  people: Record<string, { name: string; seat: Seat | null; seatedAt?: number; userId?: string; sessionHash?: string; premium?: boolean }>;
+  people: Record<string, { name: string; seat: Seat | null; seatedAt?: number; seatBudgetAt?: number; configBudgetAt?: number; userId?: string; sessionHash?: string; premium?: boolean }>;
   hostOfflineAt?: number | null;
   hostTransferPending?: boolean;
   session: SerializedSession | null;
@@ -71,10 +71,11 @@ export interface RoomIO {
   deleteAll(): Promise<void>;
   setAlarm(at: number | null): Promise<void>;
   send(socket: Socket, message: ServerMessage): void;
-  close(socket: Socket, reason?: 'replaced' | 'room_closed' | 'reconnected' | 'kicked'): void;
+  close(socket: Socket, reason?: 'replaced' | 'room_closed' | 'reconnected' | 'kicked' | 'login_required' | 'hello_timeout'): void;
   attach(socket: Socket): void;
 }
 const DAY = 86_400_000;
+const socketExpiry = (s: Socket, d: RoomData) => (s.lastActivity ?? d.lastActivity) + (s.token ? DAY : 20000);
 const HOUR = 3_600_000;
 export function validConfig(value: unknown): value is RoomConfig {
   if (!value || typeof value !== 'object') return false;
@@ -118,32 +119,51 @@ export class Room {
     });
   }
   connect(socket: Socket): void { socket.seat ??= null; socket.lastActivity ??= this.io.now(); this.sockets.set(socket.id, socket); }
+  // Upgrade and hibernation recovery must also cover sockets without a hello.
+  armPending(): Promise<void> {
+    return this.exclusive(async () => {
+      const d = this.data;
+      if (!d) return;
+      const delay = this.session?.inClaimWindow ? this.session.botDelay() : null;
+      if (delay !== null && d.schedule) {
+        d.schedule.botAt = Math.min(d.schedule.botAt ?? Infinity, this.io.now() + Math.max(1, delay));
+      } else if (![...this.sockets.values()].some(s => !s.token)) return;
+      await this.scheduleAlarm(true);
+    });
+  }
   private safeSend(socket: Socket, message: ServerMessage): void {
     try { this.io.send(socket, message); } catch { /* A dead peer cannot roll back a committed action. */ }
   }
-  private error(socket: Socket, code: ErrorCode, message: string): void { this.safeSend(socket, { type: 'error', code, message }); }
+  private error(socket: Socket, code: ErrorCode, message: string): void {
+    this.safeSend(socket, { type: 'error', code, message });
+    if (code === 'login_required' && this.sockets.has(socket.id)) {
+      this.io.close(socket, 'login_required');
+      if (!socket.token) this.sockets.delete(socket.id);
+    }
+  }
   private connected(token: string): boolean { return [...this.sockets.values()].some(s => s.token === token); }
   private isHost(token: string | undefined): boolean { return !!token && token === this.data!.host && !this.data!.hostTransferPending; }
   info(): RoomInfo {
     const d = this.data!;
-    return { code: d.code, config: structuredClone(d.config), seatDice: structuredClone(d.seatDice ?? null), continueAt: d.handEndedAt !== null && !this.session?.viewFor(null).matchOver ? d.handEndedAt + 120000 : null,
-      phase: d.seatDice && !this.session ? 'seating' : !this.session ? 'lobby' : this.session.viewFor(null).matchOver ? 'finished' : 'playing',
+    const finished = this.session?.matchOver;
+    return { code: d.code, config: structuredClone(d.config), seatDice: structuredClone(d.seatDice ?? null), continueAt: d.handEndedAt !== null && !finished ? d.handEndedAt + 120000 : null,
+      phase: d.seatDice && !this.session ? 'seating' : !this.session ? 'lobby' : finished ? 'finished' : 'playing',
       hostName: d.host ? d.people[d.host]?.name : undefined,
       spectatorNames: Object.entries(d.people).filter(([token, p]) => p.seat === null && this.connected(token)).map(([, p]) => p.name),
       spectatorDetails: Object.entries(d.people).filter(([token, p]) => p.seat === null && this.connected(token)).map(([, p]) => ({ name: p.name, ...(p.userId && p.premium ? { premium: true } : {}) })),
       spectators: [...this.sockets.values()].filter(s => s.token && d.people[s.token]?.seat === null).length,
       seats: SEAT_ORDER.map(seat => {
         const entry = Object.entries(d.people).find(([, p]) => p.seat === seat);
-        return { seat, name: (this.session?.viewFor(null).matchOver ? d.matchNames?.[seat] : null) ?? entry?.[1].name ?? (this.session ? 'Bot' : null), bot: !!this.session && !entry,
+        return { seat, name: (finished ? d.matchNames?.[seat] : null) ?? entry?.[1].name ?? (this.session ? 'Bot' : null), bot: !!this.session && !entry,
           ready: !entry || !this.connected(entry[0]) || !!d.ready?.includes(entry[0]), takeover: !!d.takeovers?.includes(seat),
           ...(entry?.[1].userId && entry[1].premium ? { premium: true } : {}),
           connected: entry ? this.connected(entry[0]) : false, host: !!entry && this.isHost(entry[0]) };
       }) };
   }
-  private sendState(socket: Socket, lobby: boolean): void {
+  private sendState(socket: Socket, room?: RoomInfo): void {
     if (!socket.token) return;
     const seat = this.data!.people[socket.token]?.seat ?? null;
-    if (lobby) this.safeSend(socket, { type: 'room', room: this.info(), seat, host: this.isHost(socket.token), name: this.data!.people[socket.token]!.name });
+    if (room) this.safeSend(socket, { type: 'room', room, seat, host: this.isHost(socket.token), name: this.data!.people[socket.token]!.name });
     if (this.session) {
       const view = this.session.viewFor(seat);
       if (this.data!.config.turnSeconds === null) {
@@ -155,7 +175,8 @@ export class Room {
     }
   }
   private broadcast(lobby: boolean): void {
-    for (const socket of this.sockets.values()) this.sendState(socket, lobby);
+    const room = lobby ? this.info() : undefined;
+    for (const socket of this.sockets.values()) this.sendState(socket, room);
   }
   private cleanupAt(): number {
     const d = this.data!;
@@ -163,38 +184,52 @@ export class Room {
     const activity = [...this.sockets.values()].filter(s => s.token).map(s => s.lastActivity ?? d.lastActivity);
     return Math.max(d.lastActivity, ...activity) + DAY;
   }
+  // Drain all bot answers together, before the public reveal even with several claimants.
+  private answerBots(): boolean {
+    let acted = false;
+    while (this.session?.inClaimWindow && this.session.stepBots()) acted = true;
+    return acted;
+  }
   private async save(): Promise<void> {
     const d = this.data!;
     if (this.session) {
+      if (this.session.inClaimWindow && this.session.botDelay() === 0) {
+        // A window opened and resolved inside this save is one public transition.
+        const version = this.session.version;
+        this.answerBots();
+        if (!this.session.inClaimWindow && d.session?.state.phase !== 'CLAIM_WINDOW') this.session.version = version;
+      }
       this.session.resolveReveal();
-      const view = this.session.viewFor(null);
-      if (['RESOLVED_HU', 'DRAW_SERI'].includes(view.phase)) d.handEndedAt ??= this.io.now();
-      else { d.handEndedAt = null; d.ready = []; }
       const snapshot = this.session.serialize();
+      if (['RESOLVED_HU', 'DRAW_SERI'].includes(snapshot.state.phase)) d.handEndedAt ??= this.io.now();
+      else { d.handEndedAt = null; d.ready = []; }
       const decisions = this.session.pendingDecisions();
       const humans = decisions.filter(p => snapshot.options.seats[p.seat] === 'human');
       const deadline = d.config.turnSeconds === null || !humans.length ? null : Math.min(...humans.map(p => p.deadline));
       const botDelay = this.session.botDelay();
       const old = d.schedule;
       d.schedule = { version: this.session.version, deadline, botAt: botDelay !== null
-        ? old?.version === this.session.version ? old.botAt : this.io.now() + botDelay! : null };
+        ? old?.version === this.session.version && old.botAt !== null ? old.botAt : this.io.now() + botDelay! : null };
       d.session = snapshot;
     }
     await this.io.put(structuredClone(d));
+    // Storage may have crossed the reveal deadline since the snapshot.
+    if (this.session?.resolveReveal()) { await this.save(); return; }
     await this.scheduleAlarm();
   }
-  private async scheduleAlarm(): Promise<void> {
-    // Storage may have crossed the reveal deadline since save() took its snapshot.
-    if (this.session?.resolveReveal()) { await this.save(); this.broadcast(true); return; }
+  private async scheduleAlarm(arming = false): Promise<void> {
     const d = this.data!;
     const dice = d.seatDice;
     const diceTimes = dice && !this.session ? dice.settledAt !== null ? [dice.settledAt + 3000] : [dice.deadline, ...Object.values(dice.botAt)] : [];
     const waiting = Object.entries(d.people).some(([token, p]) => p.seat && this.connected(token) && !d.ready?.includes(token));
-    const continueAt = d.handEndedAt !== null && !this.session?.viewFor(null).matchOver ? d.handEndedAt + (waiting ? 120000 : 1) : null;
+    const continueAt = d.handEndedAt !== null && !this.session?.matchOver ? d.handEndedAt + (waiting ? 120000 : 1) : null;
     const hostAt = !d.hostTransferPending && d.host && !this.connected(d.host) && d.hostOfflineAt != null ? d.hostOfflineAt + 60001 : null;
-    const candidates = [hostAt !== null && hostAt > this.io.now() ? hostAt : null, ...diceTimes, continueAt, this.session?.revealResolutionAt(), d.schedule?.deadline, d.schedule?.botAt, this.cleanupAt(), ...[...this.sockets.values()].map(s => (s.lastActivity ?? d.lastActivity) + DAY)].filter((n): n is number => n != null);
+    const candidates = [hostAt !== null && hostAt > this.io.now() ? hostAt : null, ...diceTimes, continueAt, this.session?.revealResolutionAt(), d.schedule?.deadline, d.schedule?.botAt, this.cleanupAt(), ...[...this.sockets.values()].map(s => socketExpiry(s, d))].filter((n): n is number => n != null);
     const earliest = Math.min(...candidates);
     if (earliest <= this.io.now()) {
+      if (arming || this.session?.inClaimWindow) {
+        await this.io.setAlarm(this.io.now() + 1); return;
+      }
       this.io.log(`Room ${d.code}: alarm overdue at version ${this.session?.version ?? 0}; retry in 5000ms`);
       await this.io.setAlarm(this.io.now() + 5000);
     } else await this.io.setAlarm(earliest);
@@ -228,7 +263,7 @@ export class Room {
         const watching = socket.userId && !(m.token && Object.hasOwn(d.people, m.token)) ? Object.entries(d.people).find(([, p]) => p.userId === socket.userId && !p.seat) : undefined;
         let token = owned?.[0] ?? (m.token && Object.hasOwn(d.people, m.token) ? m.token : watching?.[0] ?? this.io.token());
         const existing = d.people[token];
-        const continuing = existing?.userId === socket.userId && !!this.session && !this.session.viewFor(null).matchOver;
+        const continuing = existing?.userId === socket.userId && !!this.session && !this.session.matchOver;
         if (accountName === null && !continuing) { this.error(socket, 'username_required', 'Pilih nama dulu sebelum main.'); return; }
         // A known token keeps its stored name, so only a new person needs one.
         if (!name && !existing) { this.error(socket, 'bad_message', 'Isi nama dulu.'); return; }
@@ -243,15 +278,16 @@ export class Room {
         const first = d.host === null && !d.hostTransferPending && (!Object.values(d.people).some(p => p.seat) || d.creatorPending) && (!d.creatorUserId || d.creatorUserId === socket.userId) && !Object.values(d.people).some(p => p.seat === 'dong');
         const spectators = this.info().spectators;
         const empty = !this.session && !d.seatDice ? SEAT_ORDER.find(seat => !(d.creatorPending && seat === 'dong') && !Object.values(d.people).some(p => p.seat === seat)) ?? null : null;
-        if (!existing && !first && !empty && (!d.config.allowSpectators || spectators >= MAX_SPECTATORS)) { this.error(socket, 'room_full', 'Slot penonton penuh atau penonton nggak diizinkan.'); return; }
+        const destination = existing ? existing.seat : first ? 'dong' : empty;
+        if (!destination && (!d.config.allowSpectators || spectators - Number(this.connected(token)) >= MAX_SPECTATORS)) { this.error(socket, 'room_full', 'Slot penonton penuh atau penonton nggak diizinkan.'); return; }
         // Admission checks must finish before a confirmed switch can release the old room.
         // A spectator takes no seat, so watching room B never releases the seat in room A.
-        if (socket.userId && (existing?.seat || first || empty)) {
+        if (socket.userId && destination) {
           const other = await this.io.joinAccount?.(socket.userId, d.code, m.switchRoom === true);
           if (other) { this.error(socket, 'current_room', `Kamu masih duduk di room ${other}.`); return; }
         }
         if (!existing) {
-          d.people[token] = { name: accountName || uniqueName(name, d.people, token), seat: first ? 'dong' : empty, seatedAt: now };
+          d.people[token] = { name: accountName || uniqueName(name, d.people, token), seat: destination, seatedAt: now };
           if (first) d.host = token;
         } // A known token keeps its assigned name on reconnect.
         for (const old of this.sockets.values()) if (old.token === token && old.id !== socket.id) {
@@ -310,7 +346,7 @@ export class Room {
         this.sockets.delete(socket.id);
         if (person.seat) this.session?.setConnected(person.seat, false);
         if (socket.token === d.host) { d.hostOfflineAt = now - 60001; this.handoverHost(); }
-        if (person.userId || this.session?.viewFor(null).matchOver) {
+        if (person.userId || this.session?.matchOver || (d.seatDice && !d.config.fillWithBots)) {
           if (person.seat) this.session?.setControl(person.seat, 'bot');
           delete d.people[socket.token!];
           if (d.host === socket.token) { d.host = null; d.hostTransferPending = true; }
@@ -344,10 +380,10 @@ export class Room {
         this.handoverHost();
         d.lastActivity = now; await this.save(); this.broadcast(true); return;
       }
-      if (m.type === 'resync') { this.sendState(socket, true); return; }
+      if (m.type === 'resync') { this.sendState(socket, this.info()); return; }
       if (m.type === 'rematch') {
         if (!this.isHost(socket.token)) { this.error(socket, 'not_host', 'Cuma host yang bisa mulai lagi.'); return; }
-        if (!this.session?.viewFor(null).matchOver) { this.error(socket, 'wrong_phase', 'Match belum selesai.'); return; }
+        if (!this.session?.matchOver) { this.error(socket, 'wrong_phase', 'Match belum selesai.'); return; }
         if (!person.seat) { this.error(socket, 'not_seated', 'Host harus duduk dulu buat mulai.'); return; }
         if (((await this.io.settings?.())?.loginRequired ?? this.io.loginRequired) && !socket.userId) { this.error(socket, 'login_required', 'Masuk pakai Google dulu buat Main lagi.'); return; }
         if (!await this.authorize(socket)) return;
@@ -394,7 +430,11 @@ export class Room {
       }
       if (m.type === 'ready' || (m.type === 'act' && m.action?.type === 'nextHand')) {
         if (!person.seat) { this.error(socket, 'not_seated', 'Duduk dulu buat lanjut.'); return; }
-        if (!this.session || d.handEndedAt === null || this.session.viewFor(null).matchOver) { this.error(socket, 'wrong_phase', 'Game belum selesai.'); return; }
+        if (!this.session || d.handEndedAt === null || this.session.matchOver) { this.error(socket, 'wrong_phase', 'Game belum selesai.'); return; }
+        if (m.type === 'act' ? m.action.version !== this.session.version
+          : m.endedAt !== undefined && m.endedAt !== d.session?.lastHand?.endedAt) {
+          this.error(socket, 'stale_version', 'Meja udah berubah. Coba lagi.'); return;
+        }
         if (!(d.ready ??= []).includes(socket.token!)) d.ready.push(socket.token!);
         this.continueIfReady(); await this.save(); this.broadcast(true); return;
       }
@@ -403,12 +443,26 @@ export class Room {
         if (!person.seat && !(this.isHost(socket.token) && m.action?.type === 'nextHand')) { this.error(socket, 'not_seated', 'Duduk dulu buat ikut main.'); return; }
         if (!m.action || typeof m.action.type !== 'string') { this.error(socket, 'bad_message', 'Aksinya nggak valid. Coba lagi.'); return; }
         const seat = person.seat!;
+        const version = this.session.version;
         const result = this.session.apply(seat, m.action);
         if (!result.ok) { this.error(socket, result.code === 'stale_version' ? 'stale_version' : 'illegal_action', result.code === 'stale_version' ? 'Meja udah berubah. Coba lagi.' : 'Aksi ini nggak bisa dipakai sekarang.'); return; }
-        this.handoverHost();
-        d.lastActivity = now; await this.save(); this.broadcast(true); return;
+        const privateAnswer = this.session.inClaimWindow && this.session.version === version;
+        if (!privateAnswer) this.handoverHost();
+        d.lastActivity = now; await this.save();
+        if (privateAnswer && this.session.version === version) this.sendState(socket);
+        else this.broadcast(true);
+        return;
       }
       if (this.session || d.seatDice) { this.error(socket, 'wrong_phase', 'Ini cuma bisa di lobi, sebelum match mulai.'); return; }
+      // Permit quick corrections and a burst of host settings, then refill one change per second.
+      const limited = (field: 'seatBudgetAt' | 'configBudgetAt', burst: number) => {
+        const at = Math.max(now, person[field] ?? now);
+        if (at >= now + burst * 1000) {
+          this.error(socket, 'rate_limited', 'Terlalu cepat. Tunggu bentar.'); return true;
+        }
+        person[field] = at + 1000;
+        return false;
+      };
       switch (m.type) {
         case 'kick': {
           if (!this.isHost(socket.token)) { this.error(socket, 'not_host', 'Cuma host yang bisa keluarkan pemain.'); return; }
@@ -432,14 +486,19 @@ export class Room {
           if (m.seat === 'dong' && !d.host && d.creatorUserId) { this.error(socket, 'seat_taken', 'Kursi Dong buat host yang bikin room.'); return; }
           if (!SEAT_ORDER.includes(m.seat)) { this.error(socket, 'bad_message', 'Kursi nggak valid.'); return; }
           if (Object.values(d.people).some(p => p !== person && p.seat === m.seat)) { this.error(socket, 'seat_taken', 'Kursi udah ada yang duduk.'); return; }
+          if (person.seat === m.seat || limited('seatBudgetAt', 4)) return;
           person.seat = m.seat; person.seatedAt = now; break;
         case 'stand':
           if (person.seat && (!d.config.allowSpectators || this.info().spectators >= MAX_SPECTATORS)) { this.error(socket, 'room_full', 'Slot penonton penuh atau penonton nggak diizinkan.'); return; }
+          if (!person.seat || limited('seatBudgetAt', 4)) return;
           person.seat = null; break;
         case 'config':
           if (!this.isHost(socket.token)) { this.error(socket, 'not_host', 'Cuma host yang bisa ubah aturan room.'); return; }
           if (!validConfig(m.config)) { this.error(socket, 'bad_message', 'Aturan room nggak valid.'); return; }
-          d.config = { ...structuredClone(m.config), public: m.config.public ?? false }; break;
+          const config = { ...m.config, public: m.config.public ?? false };
+          if ((Object.keys(DEFAULT_ROOM_CONFIG) as (keyof RoomConfig)[]).every(k => config[k] === d.config[k])) return;
+          if (limited('configBudgetAt', 10)) return;
+          d.config = config; break;
         case 'start': {
           if (!this.isHost(socket.token)) { this.error(socket, 'not_host', 'Cuma host yang bisa mulai.'); return; }
           if (!person.seat) { this.error(socket, 'not_seated', 'Host harus duduk dulu buat mulai.'); return; }
@@ -478,7 +537,7 @@ export class Room {
   }
   private continueIfReady(): boolean {
     const d = this.data!;
-    if (!this.session || d.handEndedAt === null || this.session.viewFor(null).matchOver) return false;
+    if (!this.session || d.handEndedAt === null || this.session.matchOver) return false;
     const waiting = Object.entries(d.people).some(([token, p]) => p.seat && this.connected(token) && !d.ready?.includes(token));
     if (waiting && this.io.now() < d.handEndedAt + 120000) return false;
     return this.session.apply(this.session.serialize().options.hostSeat ?? 'dong', { type: 'nextHand', version: this.session.version }).ok;
@@ -534,6 +593,10 @@ export class Room {
   }
   private async startMatch(): Promise<void> {
     const d = this.data!;
+    if (!d.config.fillWithBots && Object.values(d.people).filter(p => p.seat).length !== 4) {
+      d.seatDice = null;
+      return;
+    }
     const host = [...this.sockets.values()].find(s => s.token === d.host) ?? (d.host && d.people[d.host] ? { id: 'offline', ...d.people[d.host] } : undefined);
     if (!await this.authorize(host, `${d.code}:${d.createdAt}:${d.matchKey ?? d.seatDice!.deadline}`)) { d.seatDice = null; return; }
     const ranking = d.seatDice!.groups.flat();
@@ -567,12 +630,17 @@ export class Room {
       await this.save(); this.broadcast(true);
     });
   }
+  private markOffline(socket: Socket): void {
+    if (!socket.token || this.connected(socket.token)) return;
+    const d = this.data!;
+    const seat = d.people[socket.token]?.seat;
+    if (seat) this.session?.setConnected(seat, false);
+    if (socket.token === d.host) d.hostOfflineAt ??= this.io.now();
+  }
   disconnect(socket: Socket): Promise<void> {
     return this.exclusive(async () => {
       if (!this.sockets.delete(socket.id) || !this.data || !socket.token) return;
-      const seat = socket.token ? this.data.people[socket.token]?.seat : null;
-      if (seat && !this.connected(socket.token!)) this.session?.setConnected(seat, false);
-      if (socket.token === this.data.host && !this.connected(socket.token)) this.data.hostOfflineAt ??= this.io.now();
+      this.markOffline(socket);
       this.continueIfReady();
       this.data.lastActivity = this.io.now(); await this.save(); this.broadcast(true);
     });
@@ -588,12 +656,12 @@ export class Room {
         this.sockets.clear(); await this.io.deleteAll(); this.data = null; this.session = null; return;
       }
       let presenceChanged = false;
-      for (const socket of this.sockets.values()) if (this.io.now() >= (socket.lastActivity ?? d.lastActivity) + DAY) {
+      for (const socket of this.sockets.values()) if (this.io.now() >= socketExpiry(socket, d)) {
         this.sockets.delete(socket.id);
+        if (!socket.token) { this.io.close(socket, 'hello_timeout'); continue; }
         this.safeSend(socket, { type: 'kicked', reason: 'room_closed' });
         try { this.io.close(socket); } catch { /* already closed */ }
-        const seat = socket.token ? d.people[socket.token]?.seat : null;
-        if (seat) this.session?.setConnected(seat, false);
+        this.markOffline(socket);
         if (socket.token) presenceChanged = true;
       }
       let changed = this.handoverHost();
@@ -608,18 +676,21 @@ export class Room {
       if (this.continueIfReady()) changed = true;
       if (this.session?.resolveReveal()) changed = true;
       const schedule = d.schedule;
+      const privateVersion = !changed && !presenceChanged && this.session?.inClaimWindow ? this.session.version : null;
       if (this.session && schedule?.version === this.session.version) {
         if (d.config.turnSeconds !== null && schedule.deadline !== null && schedule.deadline <= this.io.now()) {
           const due = this.session.pendingDecisions().find(p => p.deadline === schedule.deadline && this.session!.serialize().options.seats[p.seat] === 'human');
           if (due) changed = this.session.timeout(due.seat).ok;
         }
         if (!changed && schedule.botAt !== null && schedule.botAt <= this.io.now()) {
-          changed = this.session.stepBots();
-          // Private claim answers keep the public version; the next bot still gets its own delay.
+          changed = this.session.inClaimWindow ? this.answerBots() : this.session.stepBots();
           if (changed) d.schedule = null;
         }
       }
-      if (changed || presenceChanged) { await this.save(); this.broadcast(true); }
+      if (changed || presenceChanged) {
+        await this.save();
+        if (this.session?.version !== privateVersion) this.broadcast(true);
+      }
       else await this.scheduleAlarm();
     });
   }

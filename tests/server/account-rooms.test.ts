@@ -49,6 +49,7 @@ it('writes again for a seat change, leave, pending creator off, account change a
   data.people.a!.seat = 'xi'; data.lastActivity = 50; await io.put(data);
   expect(db.batch).toHaveBeenCalledTimes(2);
   expect(statement.bind).toHaveBeenCalledWith('a', 'ABCDEF', 'xi', 50);
+  expect(db.batch.mock.calls.at(-1)![0]).toHaveLength(1);
   delete data.people.b; await io.put(data); expect(db.batch).toHaveBeenCalledTimes(3);
   data.creatorPending = false; await io.put(data); expect(db.batch).toHaveBeenCalledTimes(4);
   data.people.a!.userId = 'new'; await io.put(data); expect(db.batch).toHaveBeenCalledTimes(5);

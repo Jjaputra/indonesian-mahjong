@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { connectionIndicator, BACKOFF_MS, backoffDelay, clockOffset } from '../../src/net/connection';
 import { MemoryStorage } from '../../src/storage';
 import { RemoteTable } from '../../src/net/remote-table';
@@ -64,6 +64,7 @@ describe('hello / welcome', () => {
     net.last.open();
     net.last.receive(welcome());
     expect(net.last.ofType('ping')).toHaveLength(1); // right after welcome
+    net.last.receive({ type: 'pong', serverNow: 50000 });
     clock.advance(25_000);
     expect(net.last.ofType('ping')).toHaveLength(2);
   });
@@ -219,4 +220,79 @@ describe('own connection quality', () => {
     net.last.drop(); clock.advance(500); net.last.open();
     expect(net.last.sent[0]).toMatchObject({ name: 'A Liong 3', token: 'tok-1' });
   });
+});
+
+it('probes a resumed socket and backs off once when the connection stays silent', () => {
+  const { net, table, clock } = setup();
+  table.connect(); net.last.open(); net.last.receive(welcome());
+  net.last.receive({ type: 'pong', serverNow: 50000 });
+  table.onVisible(); expect(net.last.ofType('ping')).toHaveLength(2);
+  clock.advance(4900); table.resync(); expect(net.last.closed).toBe(false);
+  clock.advance(100); expect(net.last.closed).toBe(true);
+  expect(table.getState().status).toBe('reconnecting');
+  clock.advance(499); expect(net.sockets).toHaveLength(1);
+  clock.advance(1); expect(net.sockets).toHaveLength(2);
+});
+
+it('accepts other traffic or a slow pong as proof of life', () => {
+  const { net, table, clock } = setup();
+  table.connect(); net.last.open(); net.last.receive(welcome());
+  clock.advance(4900); net.last.receive({ type: 'chatHistory', lines: [] });
+  clock.advance(5100); expect(net.last.closed).toBe(false);
+  table.resync(); clock.advance(4900); net.last.receive({ type: 'pong', serverNow: 65000 });
+  clock.advance(200); expect(net.last.closed).toBe(false);
+});
+
+it.each(['room_not_found', 'login_required'] as const)('stops on terminal upgrade error %s', code => {
+  const { net, table, clock } = setup();
+  table.connect(); net.last.open(); net.last.receive({ type: 'error', code, message: 'message' });
+  (net.last.onclose as ((e: { code: number }) => void) | null)?.({ code: 4003 });
+  clock.advance(60000); expect(net.sockets).toHaveLength(1);
+  expect(table.getState().status).toBe('stopped');
+  if (code === 'room_not_found') expect(table.getState().ended).toBe(code);
+  else expect(table.getState().error?.code).toBe(code);
+});
+
+it('waits for visibility before replacing a silent hidden socket', () => {
+  const { net, table, clock } = setup();
+  vi.stubGlobal('document', { hidden: true });
+  try {
+    table.connect(); net.last.open(); net.last.receive(welcome());
+    clock.advance(65000); expect(net.sockets).toHaveLength(1); expect(net.last.closed).toBe(false);
+    vi.stubGlobal('document', { hidden: false });
+    table.onVisible(); clock.advance(5500); expect(net.sockets).toHaveLength(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('binds ready to the displayed result', () => {
+  const { net, table } = setup();
+  table.connect(); net.last.open(); net.last.receive(welcome());
+  net.last.receive({ type: 'view', serverNow: 50000, view: { version: 4, lastHand: { endedAt: 49999 } } as never });
+  table.ready(); expect(net.last.ofType('ready')).toEqual([{ type: 'ready', endedAt: 49999 }]);
+});
+
+it.each(['rate_limited', 'room_full', 'hello_timeout'] as const)('recovers an existing seat after %s without user action', code => {
+  const { net, table, clock, storage } = setup();
+  table.connect(); net.last.open(); net.last.receive(welcome());
+  net.last.drop(); clock.advance(BACKOFF_MS[0]); net.last.open();
+  if (code !== 'hello_timeout') net.last.receive({ type: 'error', code, message: 'retry' });
+  (net.last.onclose as ((e: { code: number }) => void) | null)?.({ code: code === 'hello_timeout' ? 4000 : 1013 });
+  expect(table.getState()).toMatchObject({ status: 'reconnecting', ended: null });
+  expect(loadRoom('ABC234', storage)?.token).toBe('tok-1');
+  clock.advance(BACKOFF_MS[1] - 1); expect(net.sockets).toHaveLength(2);
+  clock.advance(1); expect(net.sockets).toHaveLength(3); net.last.open();
+  expect(net.last.sent[0]).toMatchObject({ type: 'hello', token: 'tok-1' });
+  net.last.receive(welcome()); expect(table.getState()).toMatchObject({ status: 'open', seat: 'dong' });
+});
+
+it('reopens the same joined table after sign-in but never on an ordinary visibility change', () => {
+  const { net, table, clock } = setup();
+  table.connect(); net.last.open(); net.last.receive(welcome());
+  net.last.receive({ type: 'error', code: 'login_required', message: 'login' });
+  (net.last.onclose as ((e: { code: number }) => void) | null)?.({ code: 4003 });
+  table.onVisible(); clock.advance(60000); expect(net.sockets).toHaveLength(1);
+  table.connect(); expect(net.sockets).toHaveLength(2); net.last.open();
+  expect(net.last.sent[0]).toMatchObject({ type: 'hello', token: 'tok-1' });
+  net.last.receive(welcome());
+  expect(table.getState()).toMatchObject({ status: 'open', joined: true, seat: 'dong', error: null });
 });

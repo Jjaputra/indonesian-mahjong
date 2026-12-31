@@ -100,7 +100,12 @@ export class RemoteTable {
     return () => { this.actionListeners.delete(listener); };
   }
 
-  connect(): void { this.conn.connect(); }
+  connect(): void {
+    if (this.state.error?.code === 'login_required' && !this.state.ended) {
+      this.patch({ error: null });
+      this.conn.restart();
+    } else this.conn.connect();
+  }
   /** Leave the screen but keep the seat: the stored token survives. */
   disconnect(): void { this.conn.stop(); }
   /** The tab came back: resync the live socket or reconnect now. */
@@ -136,7 +141,7 @@ export class RemoteTable {
   kick(name: string): void { this.conn.send({ type: 'kick', name }); }
   stand(): void { this.conn.send({ type: 'stand' }); }
   setConfig(config: RoomConfig): void { this.conn.send({ type: 'config', config }); }
-  ready(): void { this.conn.send({ type: 'ready' }); }
+  ready(): void { this.conn.send({ type: 'ready', endedAt: this.state.view?.lastHand?.endedAt }); }
   rollSeats(): void { this.conn.send({ type: 'rollSeats' }); }
   replaceBot(seat: Seat): void { this.conn.send({ type: 'replaceBot', seat }); }
   start(): void { if (!deviceLimitFallback() || remainingMatches(configNow(), this.options.storage) > 0) this.conn.send({ type: 'start' }); }
@@ -228,6 +233,7 @@ export class RemoteTable {
         this.patch({ chat: message.lines.slice(-CHAT_HISTORY) });
         break;
       case 'error':
+        if (message.code === 'login_required') void refreshAccount().catch(() => {});
         if (message.code === 'stale_version') { this.conn.resync(); break; }
         if (message.code === 'room_not_found') {
           forgetRoom(this.code, this.options.storage);

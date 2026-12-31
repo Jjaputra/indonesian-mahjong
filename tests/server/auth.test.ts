@@ -118,7 +118,9 @@ it('shares once per WIB day, spends daily then share then banked, and never spen
     expect((await worker.fetch(request('/me/share', 'POST', token), { DB: db, AUTH_LIMITER: { limit: async () => ({ success: false }) } } as unknown as Env)).status).toBe(429);
     const share = () => authRoute(request('/me/share', 'POST', token), { DB: db }, {}).then(r => r.json());
     expect(await share()).toEqual({ granted: true }); expect(await share()).toEqual({ granted: false });
+    const queries = vi.spyOn(db, 'prepare');
     const me = await (await authRoute(request('/me', 'GET', token), { DB: db }, {})).json();
+    expect(queries.mock.calls.filter(([sql]) => sql.includes('share_days'))).toHaveLength(1);
     expect(me).toMatchObject({ sharedToday: true, bonusMatches: 2, referrals: 0, remainingMatches: 6 });
     expect(me.referralCode).toHaveLength(6);
     for (let i = 0; i < 4; i++) expect(await countMatch({ DB: db }, 'r', `daily${i}`, day)).toBeNull();
@@ -149,7 +151,11 @@ it('keeps referral identities after account deletion and never rewards the same 
   expect(sqlite.prepare('SELECT bonus_matches n FROM users WHERE id=?').get(owner.id)!.n).toBe(3);
   const hash = await tokenHash('google:repeat-friend');
   expect(sqlite.prepare('SELECT COUNT(*) n FROM referred_identities WHERE identity_hash=?').get(hash)!.n).toBe(1);
+  sqlite.prepare('INSERT INTO share_days VALUES (?,?)').run(friend.id, 'today');
+  sqlite.prepare("INSERT INTO setting_changes(key,value,updated_at,updated_by) VALUES (?,'name',0,'admin')").run('username:' + friend.id);
   expect((await authRoute(request('/me', 'DELETE', friend.token), { DB: db }, {})).status).toBe(200);
+  expect(sqlite.prepare('SELECT * FROM share_days WHERE user_id=?').get(friend.id)).toBeUndefined();
+  expect(sqlite.prepare('SELECT * FROM setting_changes WHERE key=?').get('username:' + friend.id)).toBeUndefined();
   const recreated = await login('repeat-friend', code);
   expect(recreated.id).not.toBe(friend.id);
   expect(sqlite.prepare('SELECT referred_by FROM users WHERE id=?').get(recreated.id)!.referred_by).toBeNull();
@@ -234,13 +240,14 @@ it('enforces atomic per-account daily counts, dedupes matches and exempts premiu
   expect(await countMatch({ LOGIN_REQUIRED: 'false' }, undefined, 'm')).toBeNull();
   sqlite.close();
 });
-it('requires login only for room creation, forwards anonymous joiners, strips spoofed identities and restricts credentialed CORS', async () => {
+it('checks login for creation and joining, allows optional anonymous joins, strips spoofed identities and restricts credentialed CORS', async () => {
   const forwarded: Request[] = [];
   const env: Env = { LOGIN_REQUIRED: 'true', ROOM_CREATION_LIMITER: { limit: async () => ({ success: true }) }, ROOMS: { idFromName: n => n, get: () => ({ fetch: async r => { forwarded.push(r); return new Response(null, { status: 201 }); } }) } };
   expect((await worker.fetch(request('/rooms', 'POST'), env)).status).toBe(401);
   expect((await worker.fetch(request('/rooms', 'POST'), { ...env, LOGIN_REQUIRED: 'false' })).status).toBe(201);
   const join = request('/rooms/ABCDEF/ws'); join.headers.set('X-User-Id', 'spoof');
-  expect((await worker.fetch(join, env)).status).toBe(201);
+  expect((await worker.fetch(join, env)).status).toBe(404);
+  expect(await worker.fetch(join, { ...env, LOGIN_REQUIRED: 'false' }).then(r => r.status)).toBe(201);
   expect(forwarded.at(-1)!.headers.get('X-User-Id')).toBeNull();
   const allowed = await worker.fetch(request('/me', 'OPTIONS'), env);
   expect(allowed.headers.get('Access-Control-Allow-Credentials')).toBe('true');
@@ -438,4 +445,83 @@ it('sets a unique username once, rejects invalid/taken values and resolves concu
   sqlite.prepare('UPDATE users SET username=NULL,username_key=NULL WHERE id=?').run('1');
   expect(await (await worker.fetch(request('/rooms', 'POST', tokens[1], {}), env)).json()).toMatchObject({ code: 'username_required' });
   sqlite.close();
+});
+
+it('rejects missing, full, anonymous and throttled upgrades with appropriate retry codes, without room writes', async () => {
+  const sent: string[] = [], closed: number[] = [];
+  const ws = { accept() {}, send(data: string) { sent.push(JSON.parse(data).code); }, close(code: number) { closed.push(code); } };
+  const upgrade = request('/rooms/ABCDEF/ws'); upgrade.headers.set('Upgrade', 'websocket');
+  upgrade.headers.set('CF-Connecting-IP', '192.0.2.1');
+  const adapterPath = '../../server/index.ts';
+  const { RoomDO } = await import(adapterPath);
+  const put = vi.fn(), setAlarm = vi.fn(), get = vi.fn();
+  let ready: Promise<unknown> | undefined;
+  const ctx = { blockConcurrencyWhile: (fn: () => Promise<unknown>) => { ready = fn(); }, getWebSockets: () => [],
+    storage: { get, put, setAlarm } };
+  const limit = vi.fn(async () => ({ success: false }));
+  const env = { ROOM_ACCESS_LIMITER: { limit }, LOGIN_REQUIRED: 'true' } as unknown as Env;
+  const room = new RoomDO(ctx, env); await ready;
+  expect((await room.fetch(request('/rooms/ABCDEF/ws'))).status).toBe(404);
+  const list = request('/rooms/public'); list.headers.set('CF-Connecting-IP', '192.0.2.1');
+  expect((await worker.fetch(list, env)).status).toBe(429);
+  vi.stubGlobal('WebSocketPair', class { 0 = {}; 1 = ws; });
+  vi.stubGlobal('Response', class { constructor(_: unknown, public init: ResponseInit) {} get status() { return this.init.status; } });
+  try {
+    expect((await worker.fetch(upgrade, env)).status).toBe(101);
+    expect(limit.mock.calls).toEqual([[{ key: 'list:192.0.2.1' }], [{ key: 'anonymous:192.0.2.1' }]]);
+    limit.mockResolvedValue({ success: true });
+    expect((await worker.fetch(upgrade, env)).status).toBe(101);
+    expect((await room.fetch(upgrade)).status).toBe(101);
+    room.room.data = { code: 'ABCDEF' };
+    for (let i = 0; i < 32; i++) room.peers.set(String(i), ws);
+    expect((await room.fetch(upgrade)).status).toBe(101);
+    expect(sent).toEqual(['rate_limited', 'login_required', 'room_not_found', 'room_full']);
+    expect(closed).toEqual([1013, 4003, 4003, 1013]);
+    expect(put).not.toHaveBeenCalled(); expect(setAlarm).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps verified phones on one carrier IP independent of listing and anonymous budgets', async () => {
+  const { db, sqlite } = database();
+  const access = vi.fn(async () => ({ success: false })), reconnect = vi.fn(async () => ({ success: true }));
+  const forward = vi.fn(async () => new Response(null, { status: 204 }));
+  const env = { DB: db, LOGIN_REQUIRED: 'true', ROOM_ACCESS_LIMITER: { limit: access }, ROOM_RECONNECT_LIMITER: { limit: reconnect },
+    ROOMS: { idFromName: (name: string) => name, get: () => ({ fetch: forward }) } } as unknown as Env;
+  const phone = (token?: string) => {
+    const req = request('/rooms/ABCDEF/ws', 'GET', token);
+    req.headers.set('CF-Connecting-IP', '192.0.2.1');
+    return req;
+  };
+  expect((await worker.fetch(phone('invalid'.repeat(7)), env)).status).toBe(429);
+  expect(forward).not.toHaveBeenCalled();
+  for (const id of ['a', 'b', 'c', 'd']) {
+    sqlite.prepare("INSERT INTO users(id,provider,provider_sub,name,created_at,last_seen_at) VALUES(?,'google',?,'Name',0,0)").run(id, id);
+    const token = id.repeat(43);
+    sqlite.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(await tokenHash(token), id, 0, Date.now() + 60000);
+    const req = phone(token); req.headers.set('Upgrade', 'websocket');
+    expect((await worker.fetch(req, env)).status).toBe(204);
+    expect(reconnect).toHaveBeenLastCalledWith({ key: 'account:' + id });
+  }
+  expect(forward).toHaveBeenCalledTimes(4); expect(access).toHaveBeenCalledOnce();
+  sqlite.close();
+});
+
+it('gives an unjoined socket 20 seconds across hibernation and a retryable close without a kick', async () => {
+  const adapterPath = '../../server/index.ts';
+  const { RoomDO } = await import(adapterPath);
+  const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+  const close = vi.fn(), send = vi.fn(), setAlarm = vi.fn();
+  const ws = { close, send, deserializeAttachment: () => ({ id: 'slow', lastActivity: start }) };
+  let ready: Promise<unknown> | undefined;
+  const data = { code: 'ABCDEF', createdAt: start, lastActivity: start, people: {}, config: {}, host: null, handEndedAt: null };
+  const ctx = { blockConcurrencyWhile: (fn: () => Promise<unknown>) => { ready = fn(); }, getWebSockets: () => [ws],
+    storage: { get: async () => data, setAlarm } };
+  try {
+    const room = new RoomDO(ctx, {}); await ready;
+    expect(setAlarm).toHaveBeenCalledWith(start + 20000);
+    clock.mockReturnValue(start + 10000); await room.alarm(); expect(close).not.toHaveBeenCalled();
+    clock.mockReturnValue(start + 20000); await room.alarm();
+    expect(close).toHaveBeenCalledWith(4000, expect.any(String)); expect(send).not.toHaveBeenCalled();
+    expect(room.peers.size).toBe(0); expect(room.room.sockets.size).toBe(0);
+  } finally { clock.mockRestore(); }
 });

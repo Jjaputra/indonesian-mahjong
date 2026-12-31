@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { builtInStrategy } from '../../src/session/ai-controller';
+import { describe, it, expect, vi } from 'vitest';
 import { Room, validConfig, type RoomData, type Socket, type RoomIO } from '../../server/room';
 import { DEFAULT_ROOM_CONFIG, type ClientMessage, type ServerMessage } from '../../src/net/protocol';
 import { TableSession } from '../../src/session';
@@ -288,7 +289,7 @@ describe('room', () => {
       const delay = h.blob.schedule!.botAt! - h.now;
       if (snapshot.state.phase === 'CLAIM_WINDOW') {
         if (h.blob.schedule!.botAt === null) expect(h.alarm).toBe(snapshot.claimRevealAt);
-        else { expect(delay).toBeGreaterThanOrEqual(1000); expect(delay).toBeLessThanOrEqual(2000); }
+        else { expect(delay).toBeGreaterThan(0); expect(h.alarm).toBeLessThan(snapshot.claimRevealAt!); }
       }
       else if (snapshot.state.phase === 'TURN_DRAW') expect(delay).toBe(1);
       else { expect(delay).toBeGreaterThanOrEqual(1500); expect(delay).toBeLessThanOrEqual(3000); }
@@ -354,8 +355,13 @@ describe('room', () => {
   it('all connected seated humans must ready; offline players count as ready', async () => {
     const { h, host } = await botRoom(); const a = await h.join(); const b = await h.join();
     while (h.blob.handEndedAt === null) await h.tick();
+    h.rebuild();
     h.room.data!.people[a.token!]!.seat = 'nan'; h.room.data!.people[b.token!]!.seat = 'xi';
     await h.send(host, { type: 'ready' }); expect(errors(h, host).at(-1)).toMatchObject({ code: 'not_seated' });
+    await h.send(a, { type: 'act', action: { type: 'nextHand', version: h.room.session!.version - 1 } });
+    await h.send(a, { type: 'ready', endedAt: -1 });
+    expect(errors(h, a).map(e => e.code)).toEqual(['stale_version', 'stale_version']);
+    expect(h.blob.ready).not.toContain(a.token);
     await h.send(a, { type: 'ready' }); expect(h.blob.handEndedAt).not.toBeNull();
     expect(h.room.info().seats.find(s => s.seat === 'nan')!.ready).toBe(true);
     await h.send(b, { type: 'ready' }); expect(h.blob.handEndedAt).toBeNull();
@@ -1037,4 +1043,156 @@ it('answers login_required, not username_required, when the session behind a soc
   const again = h.connect(); again.userId = 'u';
   await h.send(again, { type: 'hello', name: 'Spoof' });
   expect(errors(h, again).at(-1)).toMatchObject({ code: 'login_required' });
+});
+
+it('keeps returning spectators unseated and checks capacity, permissions and live replacement', async () => {
+  const join = vi.fn(async () => null);
+  const h = harness(undefined, false, join); await h.create();
+  const host = await h.join(), other = await h.join(); await h.join(); await h.join();
+  const watch = async () => {
+    const w = h.connect(); w.userId = 'watcher';
+    await h.send(w, { type: 'hello', name: 'W', switchRoom: true }); return w;
+  };
+  const w = await watch(); await h.room.disconnect(w);
+  await h.send(other, { type: 'stand' });
+  const back = await watch(); expect(back.seat).toBeNull(); expect(join).not.toHaveBeenCalled();
+  await h.room.disconnect(back);
+  await h.send(host, { type: 'config', config: { ...DEFAULT_ROOM_CONFIG, allowSpectators: false } });
+  expect(errors(h, await watch()).at(-1)?.code).toBe('room_full');
+  await h.send(host, { type: 'config', config: DEFAULT_ROOM_CONFIG });
+  await h.send(other, { type: 'sit', seat: 'nan' });
+  await watch();
+  for (let i = 0; i < 7; i++) await h.join();
+  const replacement = await watch(); expect(replacement.token).toBeTruthy();
+  await h.room.disconnect(replacement); await h.join();
+  expect(errors(h, await watch()).at(-1)?.code).toBe('room_full');
+  expect(h.room.info().spectators).toBe(8);
+});
+
+it.each([false, true])('returns short no-bot seating to lobby without charging, rematch=%s', async rematch => {
+  const charges: string[] = [];
+  const h = harness(async (_, key) => { if (key) charges.push(key); return null; });
+  await h.create(); const host = await h.join(); await h.join(); await h.join();
+  const leaving = h.connect(); leaving.userId = 'leaving'; await h.send(leaving, { type: 'hello', name: 'Leaving' });
+  await h.send(host, { type: 'config', config: { ...DEFAULT_ROOM_CONFIG, fillWithBots: false } });
+  await h.send(host, { type: 'start' });
+  if (rematch) {
+    await finishSeating(h);
+    const snapshot = h.room.session!.serialize(); snapshot.match.endedBy = 'hands'; snapshot.match.finishedAt = h.now;
+    h.room.session = TableSession.deserialize(snapshot, () => h.now);
+    expect(h.room.session.matchOver).toBe(true);
+    expect(h.room.info().phase).toBe('finished');
+    await h.send(host, { type: 'rematch' });
+  }
+  expect(h.room.info().phase).toBe('seating');
+  await h.send(leaving, { type: 'leave' }); await finishSeating(h);
+  expect(h.room.info().phase).toBe('lobby'); expect(charges).toHaveLength(Number(rematch));
+});
+
+it('computes one shared room info without spectator views per broadcast', async () => {
+  const h = harness(); await h.create(); const host = await h.join(); await h.join();
+  await h.send(host, { type: 'start' }); await finishSeating(h);
+  const info = vi.spyOn(h.room, 'info'), view = vi.spyOn(h.room.session!, 'viewFor');
+  await h.send(host, { type: 'rename', name: 'Changed' });
+  expect(info).toHaveBeenCalledOnce(); expect(view).toHaveBeenCalledTimes(2);
+});
+
+it('expires unjoined sockets across sleep, including pings, and closes rejected logins', async () => {
+  const h = harness(undefined, true); await h.create();
+  const s = h.connect(), at = h.now + 20000;
+  await h.room.armPending(); expect(h.alarm).toBe(at);
+  await h.send(s, { type: 'ping' }); h.rebuild(); await h.tick();
+  expect(h.closed).toContain(s.id); expect(h.room.sockets.size).toBe(0);
+  const rejected = await h.join(); expect(errors(h, rejected).at(-1)?.code).toBe('login_required');
+  expect(h.closed).toContain(rejected.id); expect(h.room.sockets.size).toBe(0);
+});
+
+it('skips unchanged lobby writes and limits sustained changes across rebuilds', async () => {
+  const h = harness(); await h.create(); const host = await h.join();
+  const before = h.writes;
+  await h.send(host, { type: 'config', config: DEFAULT_ROOM_CONFIG });
+  await h.send(host, { type: 'sit', seat: 'dong' }); expect(h.writes).toBe(before);
+  await h.send(host, { type: 'stand' }); await h.send(host, { type: 'sit', seat: 'xi' });
+  for (let i = 0; i < 9; i++) await h.send(host, { type: 'config', config: { ...DEFAULT_ROOM_CONFIG, public: i % 2 === 0 } });
+  expect(errors(h, host)).toHaveLength(0);
+  const start = h.writes;
+  for (let i = 0; i < 40; i++) {
+    h.rebuild();
+    await h.send(host, i < 20 ? host.seat ? { type: 'stand' } : { type: 'sit', seat: 'xi' }
+      : { type: 'config', config: { ...DEFAULT_ROOM_CONFIG, public: !h.blob.config.public } });
+  }
+  expect(h.writes - start).toBeLessThan(16); expect(errors(h, host).at(-1)?.code).toBe('rate_limited');
+});
+
+
+async function claimRoom(human: boolean, reveal: number, timed: boolean, eligible = true) {
+  const h = harness(); await h.create(); const host = await h.join();
+  if (!timed) await h.send(host, { type: 'config', config: { ...DEFAULT_ROOM_CONFIG, turnSeconds: null } });
+  const a = human ? await h.join() : null, b = human ? await h.join() : null;
+  await h.send(host, { type: 'start' }); await finishSeating(h);
+  const watcher = await h.join();
+  const data = h.room.session!.serialize();
+  data.options.discardRevealMs = reveal;
+  data.state.players.dong.hand[13] = { type: 'tong', value: 3, id: 'discard' };
+  for (const seat of ['nan', 'xi', 'bei'] as const) {
+    data.presence[seat].afk = true;
+    data.state.players[seat].hand = Array.from({ length: 13 }, (_, i) => ({
+      type: eligible && i < 2 && seat !== 'bei' ? 'tong' : 'sok', value: i < 2 ? 3 : i % 9 + 1, id: seat + i,
+    }));
+  }
+  h.room.session = TableSession.deserialize(data, () => h.now);
+  const version = h.room.session.version;
+  h.frames.get(watcher.id)!.length = 0;
+  await h.send(host, { type: 'act', action: { type: 'discard', tileId: 'discard', version } });
+  const versions = h.frames.get(watcher.id)!.flatMap(m => m.type === 'view' ? [m.view.version - version] : []);
+  for (const frames of h.frames.values()) frames.length = 0;
+  return { h, host, a, b, watcher, versions };
+}
+
+it('keeps passes and claims private even across resyncs, while chat and reconnects still broadcast', async () => {
+  const { h, host, a, b, watcher } = await claimRoom(true, 1000, true);
+  const version = h.room.session!.version, before = h.room.session!.viewFor(null);
+  await h.send(a!, { type: 'act', action: { type: 'pass', version } });
+  expect(h.frames.get(a!.id)).toHaveLength(1);
+  for (const peer of [host, b!, watcher]) expect(h.frames.get(peer.id)).toHaveLength(0);
+  h.rebuild(); expect(h.room.session!.viewFor(null)).toEqual(before);
+  await h.send(watcher, { type: 'resync' });
+  expect(h.frames.get(watcher.id)!.at(-1)).toMatchObject({ type: 'view', view: before });
+  await h.send(host, { type: 'chat', text: 'hi' });
+  for (const peer of [host, a!, b!, watcher]) expect(h.frames.get(peer.id)!.at(-1)?.type).toBe('chat');
+  await h.join('Watcher', watcher.token);
+  expect(h.frames.get(host.id)!.at(-1)?.type).toBe('view');
+  const n = h.frames.get(host.id)!.length;
+  await h.send(b!, { type: 'act', action: { type: 'claim', kind: 'pung', tileIds: ['xi0', 'xi1'], version } });
+  expect(errors(h, b!)).toEqual([]); expect(h.frames.get(host.id)).toHaveLength(n);
+  await h.tick(); expect(h.room.session!.viewFor(null).currentTurn).toBe('xi');
+});
+
+it.each([0, 200, 1000, 3000])('passes multiple bots privately by reveal at %i ms after restore', async reveal => {
+  const decide = vi.spyOn(builtInStrategy, 'decideClaim').mockImplementation(obs => ({ seat: obs.seat, action: 'pass' }));
+  try {
+    const { h, host, watcher } = await claimRoom(false, reveal, false);
+    const at = h.now + reveal;
+    if (reveal) {
+      h.blob.schedule!.botAt = at + 1000; // pre-upgrade alarm
+      h.rebuild(); await h.room.armPending(); await h.tick();
+      expect(h.frames.get(host.id)).toHaveLength(0); expect(h.frames.get(watcher.id)).toHaveLength(0);
+      expect(h.alarm).toBe(at); h.rebuild(); await h.tick();
+    }
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(h.now).toBe(at); expect(h.room.session!.inClaimWindow).toBe(false);
+  } finally { decide.mockRestore(); }
+});
+
+it('publishes a single identical version transition at zero reveal whether bots could pass or not', async () => {
+  const decide = vi.spyOn(builtInStrategy, 'decideClaim').mockImplementation(obs => ({ seat: obs.seat, action: 'pass' }));
+  try {
+    const none = await claimRoom(false, 0, true, false);
+    expect(decide).not.toHaveBeenCalled();
+    const passes = await claimRoom(false, 0, true);
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(none.versions).toEqual([1]); expect(passes.versions).toEqual(none.versions);
+    expect(passes.h.room.session!.viewFor(null)).toEqual(none.h.room.session!.viewFor(null));
+    passes.h.rebuild(); expect(passes.h.room.session!.version).toBe(none.h.room.session!.version);
+  } finally { decide.mockRestore(); }
 });

@@ -27,7 +27,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vite build
+      - run: npx vite build && find dist -name '*.map' -delete
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

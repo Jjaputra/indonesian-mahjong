@@ -18,8 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   VITE_MP_SERVER: https://api.maciokyu.com
 
 jobs:
@@ -36,7 +34,7 @@ jobs:
       - name: Check for the deploy token
         id: token
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN is not set; skipping the Cloudflare deploy."; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "${{ secrets.CLOUDFLARE_API_TOKEN != '' }}" != "true" ]; then echo "::warning::CLOUDFLARE_API_TOKEN is not set; skipping the Cloudflare deploy."; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.token.outputs.ok == 'true'
         run: npm ci
       - if: steps.token.outputs.ok == 'true'
@@ -57,17 +55,26 @@ jobs:
           if git diff --name-only "$before" "${{ github.sha }}" | grep -qE '^(server/|src/(core|kim|scoring|ai|session|storage)/|src/net/protocol\.ts)'; then echo "changed=true" >> "$GITHUB_OUTPUT"; else echo "changed=false" >> "$GITHUB_OUTPUT"; fi
       - name: Deploy room server
         if: steps.token.outputs.ok == 'true' && steps.server.outputs.changed == 'true'
-        run: npx wrangler deploy --config server/wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: ./node_modules/.bin/wrangler deploy --config server/wrangler.jsonc
       - name: Build
         if: steps.token.outputs.ok == 'true'
         run: npx vite build && find dist -name '*.map' -delete && rm -f dist/wrangler.json
       - name: Deploy maciokyu.com
         if: steps.token.outputs.ok == 'true'
-        run: npx wrangler deploy --config web/wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: ./node_modules/.bin/wrangler deploy --config web/wrangler.jsonc
       # indomahjong.pages.dev serves the same build, which moves players' data to maciokyu.com.
       - name: Deploy indomahjong.pages.dev
         if: steps.token.outputs.ok == 'true'
-        run: mkdir -p /tmp/deployer && cd /tmp/deployer && npx -y wrangler@4.162.0 pages deploy "$GITHUB_WORKSPACE/dist" --project-name indomahjong --branch main --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: mkdir -p /tmp/deployer && cd /tmp/deployer && "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy "$GITHUB_WORKSPACE/dist" --project-name indomahjong --branch main --commit-dirty=true
       - name: Smoke test
         if: steps.token.outputs.ok == 'true'
         env:

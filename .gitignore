@@ -22,3 +22,4 @@ Thumbs.db
 
 # Agent internal scratch & logs
 .agents/
+.wrangler/

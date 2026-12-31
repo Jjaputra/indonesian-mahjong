@@ -125,7 +125,7 @@ export type ClientMessage =
   | { type: 'start' }
   | { type: 'rematch' }
   | { type: 'rollSeats' }
-  | { type: 'ready' }
+  | { type: 'ready'; endedAt?: number }
   | { type: 'replaceBot'; seat: Seat }
   | { type: 'act'; action: SessionAction }
   /** Ask for a fresh `room` + `view` (after a stale-version error or returning to the tab). */

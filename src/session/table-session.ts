@@ -79,9 +79,13 @@ export interface SerializedSession {
   decisions: PendingDecision[];
   claimDeadline: number | null;
   claimRevealAt?: number | null;
+  claimAfk?: Partial<Record<Seat, boolean>>;
   presence: Record<Seat, { connected: boolean; afk: boolean }>;
 }
 const copy = <T>(value: T): T => structuredClone(value);
+
+// Winning-hand probes depend only on the face and wildcard status, never the copy id.
+const paoProbes = [...new Map(createCompleteTileSet().map(t => [`${t.type}:${t.value}:${t.isKim}`, t])).values()];
 
 /** Authoritative, transport-free table. Only viewFor is suitable for clients. */
 export class TableSession {
@@ -100,6 +104,7 @@ export class TableSession {
   private handStartedAt = 0;
   private handSeed?: HandSeed;
   private handSeedSource?: () => HandSeed;
+  private claimAfk: Partial<Record<Seat, boolean>> = {};
   private presence = Object.fromEntries(SEAT_ORDER.map(seat => [seat, { connected: true, afk: false }])) as SerializedSession['presence'];
   version = 0;
 
@@ -163,7 +168,7 @@ export class TableSession {
     const selfHuScore = legal.canSelfDrawHu ? evaluateSelfDrawHu(obs) : null;
     const discardHuScore = legal.canDiscardWinHu ? evaluateDiscardHu(obs) : null;
     const canPaoChin = legal.canPaoChin && obs.hand.some(tile => legal.discardableTileIds.includes(tile.id)
-      && createCompleteTileSet().some(probe => canFormWinningHand(obs.hand.filter(t => t.id !== tile.id).concat(probe), obs.rules.kimEnabled)));
+      && paoProbes.some(probe => canFormWinningHand(obs.hand.filter(t => t.id !== tile.id).concat(probe), obs.rules.kimEnabled)));
     return { ...legal, canSelfDrawHu: !!selfHuScore?.isValidHu, canDiscardWinHu: !!discardHuScore?.isValidHu,
       canPaoChin, canDraw: this.state.currentTurn === seat && this.state.phase === 'TURN_DRAW', selfHuScore, discardHuScore };
   }
@@ -186,6 +191,13 @@ export class TableSession {
       if (this.now() >= this.claimRevealAt && SEAT_ORDER.every(seat => seat === pending.discarder || this.state.pendingClaims[seat])) {
         const scores = new Map(SEAT_ORDER.map(seat => [seat, this.state.pendingClaims[seat]?.action === 'hu' ? evaluateDiscardHu(this.observation(seat)) : null]));
         const result = this.engine.resolveClaimWindow();
+        // A pass or displaced claim is private. Only a winning claim or a later public turn clears AFK.
+        const claimant = result.winningAction === 'pass' ? null : result.winnerSeat ?? result.nextTurn;
+        for (const seat of SEAT_ORDER) {
+          if (this.claimAfk[seat] === true) this.presence[seat].afk = true;
+          else if (seat === claimant && this.claimAfk[seat] === false) this.presence[seat].afk = false;
+        }
+        this.claimAfk = {};
         if (result.winningAction === 'hu') {
           this.settle(result.winnerSeat!, scores.get(result.winnerSeat!)!.totalTay, pending.isPromotedKong ? 'chiong_kong' : 'ron', pending.discarder, scores.get(result.winnerSeat!) ?? undefined);
         } else if (result.winningAction === 'kong' || pending.isPromotedKong) {
@@ -255,7 +267,8 @@ export class TableSession {
         }
         default: throw new Error('Aksi tidak dikenal.');
       }
-      this.presence[seat].afk = false;
+      if (before.state.phase === 'CLAIM_WINDOW') this.claimAfk[seat] = false;
+      else this.presence[seat].afk = false;
       // Keep a claim window's deadlines, but start a fresh clock after every turn action.
       if (action.type !== 'paoChin' && action.type !== 'draw' && (before.state.phase !== 'CLAIM_WINDOW' || this.state.phase !== 'CLAIM_WINDOW')) this.decisions = [];
       this.normalize();
@@ -305,9 +318,10 @@ export class TableSession {
         }
         this.decisions = [];
       }
-      this.presence[seat].afk = true;
+      if (decision.kind === 'claim') this.claimAfk[seat] = true;
+      else this.presence[seat].afk = true;
       this.normalize();
-      this.version++;
+      if (decision.kind !== 'claim' || !this.inClaimWindow) this.version++;
       return { ok: true, version: this.version };
     } catch (error) {
       this.restore(before);
@@ -352,13 +366,15 @@ export class TableSession {
   botDelay(): number | null {
     const decision = this.decisions.find(d => this.options.seats[d.seat] === 'bot');
     if (!decision) return null;
-    const jitter = (this.version * 137) % 1001;
-    return decision.kind === 'claim' ? 1000 + jitter : this.state.phase === 'TURN_DRAW' ? 1 : 1500 + (this.version * 137) % 1501;
+    return decision.kind === 'claim' ? Math.max(0, Math.floor((this.claimRevealAt! - this.now()) / 2)) : this.state.phase === 'TURN_DRAW' ? 1 : 1500 + (this.version * 137) % 1501;
   }
 
   setConnected(seat: Seat, connected: boolean): void {
     if (this.presence[seat].connected !== connected) { this.presence[seat].connected = connected; this.version++; }
   }
+
+  get inClaimWindow(): boolean { return this.state.phase === 'CLAIM_WINDOW'; }
+  get matchOver(): boolean { return isMatchOver(this.match); }
 
   viewFor(seat: Seat | null) {
     const s = this.state;
@@ -374,12 +390,12 @@ export class TableSession {
       pendingDecisions: this.decisions.filter(d => d.seat === seat).map(d => ({ ...d, deadline: d.deadline as number | null })),
       claimWindow: s.phase === 'CLAIM_WINDOW' ? { deadline: this.claimDeadline as number | null } : null,
       deadline: s.phase === 'CLAIM_WINDOW' ? this.claimDeadline : this.decisions.find(d => d.kind === 'turn')?.deadline ?? null,
-      lastHand: this.lastHand, match: this.match, lastHandResult: this.match.hands.at(-1) ?? null, matchOver: isMatchOver(this.match),
+      lastHand: this.lastHand, match: this.match, lastHandResult: this.match.hands.at(-1) ?? null, matchOver: this.matchOver,
     });
   }
 
   serialize(): SerializedSession {
-    return copy({ handStartedAt: this.handStartedAt, discardTrail: this.discardTrail, handSeed: this.handSeed, lastHand: this.lastHand, schema: 1, options: this.options, state: { ...this.state, wall: this.state.wall.serialize() }, match: this.match, payments: this.payments, version: this.version, rngState: this.rngState, handIndex: this.handIndex, decisions: this.decisions, claimDeadline: this.claimDeadline, claimRevealAt: this.claimRevealAt, presence: this.presence });
+    return copy({ handStartedAt: this.handStartedAt, discardTrail: this.discardTrail, handSeed: this.handSeed, lastHand: this.lastHand, schema: 1, options: this.options, state: { ...this.state, wall: this.state.wall.serialize() }, match: this.match, payments: this.payments, version: this.version, rngState: this.rngState, handIndex: this.handIndex, decisions: this.decisions, claimDeadline: this.claimDeadline, claimRevealAt: this.claimRevealAt, claimAfk: this.claimAfk, presence: this.presence });
   }
 
   private restore(data: SerializedSession): void {
@@ -390,6 +406,7 @@ export class TableSession {
     this.lastHand = copy(data.lastHand ?? null);
     this.match = copy(data.match); this.payments = copy(data.payments); this.version = data.version;
     this.rngState = data.rngState; this.handIndex = data.handIndex; this.decisions = copy(data.decisions); this.presence = copy(data.presence);
+    this.claimAfk = copy(data.claimAfk ?? {});
     this.claimDeadline = data.claimDeadline;
     this.claimRevealAt = data.claimRevealAt ?? (data.state.phase === 'CLAIM_WINDOW' ? this.now() + (this.options.discardRevealMs ?? DISCARD_REVEAL_MS) : null);
   }
