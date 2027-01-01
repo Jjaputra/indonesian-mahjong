@@ -40,16 +40,22 @@ export function TrendChart({ daily }: { daily: DailyStat[] }) {
 export function StatsView({ stats }: { stats: AdminStats }) {
   const { users, matches } = stats;
   return <>
-    <div className="admin-cards">
-      <StatCard label="Total pemain" value={users.total} />
-      <StatCard label="Baru hari ini" value={users.newToday} />
-      <StatCard label="Baru 7 hari" value={users.new7d} />
-      <StatCard label="Aktif 7 hari" value={users.active7d} />
-      <StatCard label="Premium" value={users.premium} />
-      <StatCard label="Setuju dikabari" value={users.newsOptIn} note="lewat email" />
-      <StatCard label="Match hari ini" value={matches.today} />
-      <StatCard label="Match 7 hari" value={matches.last7d} />
-    </div>
+    <section className="admin-group"><h2>Pemain</h2>
+      <div className="admin-cards">
+        <StatCard label="Total pemain" value={users.total} />
+        <StatCard label="Baru hari ini" value={users.newToday} />
+        <StatCard label="Baru 7 hari" value={users.new7d} />
+        <StatCard label="Aktif 7 hari" value={users.active7d} />
+        <StatCard label="Premium" value={users.premium} />
+        <StatCard label="Setuju dikabari" value={users.newsOptIn} note="lewat email" />
+      </div>
+    </section>
+    <section className="admin-group"><h2>Match</h2>
+      <div className="admin-cards">
+        <StatCard label="Match hari ini" value={matches.today} />
+        <StatCard label="Match 7 hari" value={matches.last7d} />
+      </div>
+    </section>
     <section className="admin-panel"><h2>Tren harian</h2>
       {stats.daily.some(d => d.newUsers || d.matches) ? <TrendChart daily={stats.daily} /> : <p className="muted">Belum ada aktivitas 30 hari terakhir.</p>}
     </section>
