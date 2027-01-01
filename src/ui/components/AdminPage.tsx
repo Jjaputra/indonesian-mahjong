@@ -10,7 +10,8 @@ import { AuditTab } from './admin/AuditTab';
 import '../online.css';
 import '../admin.css';
 
-export const ADMIN_TABS = [{ id: 'stats', label: 'Ringkasan' }, { id: 'users', label: 'Pemain' }, { id: 'settings', label: 'Pengaturan' }, { id: 'audit', label: 'Riwayat perubahan' }] as const;
+// `short` replaces the label on phones, so all four tabs fit without a hidden scroll.
+export const ADMIN_TABS = [{ id: 'stats', label: 'Ringkasan' }, { id: 'users', label: 'Pemain' }, { id: 'settings', label: 'Pengaturan' }, { id: 'audit', label: 'Riwayat perubahan', short: 'Riwayat' }] as const;
 export type AdminTab = typeof ADMIN_TABS[number]['id'];
 
 export function AdminPage({ server, initialTab = 'stats' }: { server: string; initialTab?: AdminTab }) {
@@ -34,7 +35,9 @@ export function AdminPage({ server, initialTab = 'stats' }: { server: string; in
       <a className="btn" href="./">Ke menu</a>
     </header>
     <div className="admin-tabs" role="tablist" aria-label="Bagian admin">
-      {ADMIN_TABS.map(t => <button key={t.id} type="button" role="tab" id={`admin-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="admin-panel" className={tab === t.id ? 'is-on' : undefined} onClick={() => setTab(t.id)}>{t.label}</button>)}
+      {ADMIN_TABS.map(t => <button key={t.id} type="button" role="tab" id={`admin-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="admin-panel" className={tab === t.id ? 'is-on' : undefined} onClick={() => setTab(t.id)}>
+        {'short' in t ? <><span className="admin-tab-long">{t.label}</span><span className="admin-tab-short" aria-hidden="true">{t.short}</span></> : t.label}
+      </button>)}
     </div>
     <main className="admin-body" id="admin-panel" role="tabpanel" aria-labelledby={`admin-tab-${tab}`}>
       {tab === 'stats' && <StatsTab load={stats} />}
