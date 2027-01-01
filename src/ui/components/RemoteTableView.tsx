@@ -1,3 +1,6 @@
+import { TayLabel } from './TayLabel';
+import { TableHelp } from './TableHelp';
+import { enableHints, hintLine, newHints, recordAction, useHints } from '../table-hints';
 import { deviceLimitFallback, useAccount } from '../../net/auth';
 import { ReferralShare } from './ReferralShare';
 import { ConnectionIndicator } from './RoomLobby';
@@ -102,7 +105,7 @@ export function OnlineStandings({ table, state, onClose, onLeave, onLastHand }: 
     </>} />;
 }
 
-export function HandResult({ table, state, onClose, onLeave, onStandings }: { table: RemoteTable; state: RemoteState; onClose: () => void; onLeave: () => void; onStandings?: () => void }) {
+export function HandResult({ table, state, onClose, onLeave, onStandings, openFirst }: { openFirst?: boolean; table: RemoteTable; state: RemoteState; onClose: () => void; onLeave: () => void; onStandings?: () => void }) {
   const view = state.view!;
   const last = view.lastHand ?? null;
   const [, tick] = useState(0);
@@ -118,7 +121,7 @@ export function HandResult({ table, state, onClose, onLeave, onStandings }: { ta
   const banner = lewFit ? 'LEW FIT' : winner ? 'HU' : 'SERI';
   const title = winner ? `${seatName(table, winner)} ${lewFit ? 'Lew Fit' : 'Hu'}` : lewFit ? 'Lew Fit' : 'Seri';
   const winKoin = winner && deltas ? deltas[winner] : null;
-  const rows = last?.breakdown ?? [];
+  const rows = last?.breakdown.filter(b => b.id !== 13 && b.pattern !== 'Chicken Hand') ?? [];
   return (
     <Modal title={title} onClose={onClose} wide footer={
       <>
@@ -133,7 +136,7 @@ export function HandResult({ table, state, onClose, onLeave, onStandings }: { ta
       <div className="mp-result">
         <p className={`hu-banner${lewFit || !winner ? ' is-lew-fit' : ''}`} aria-hidden="true">
           {banner}
-          {winner && <small>{seatName(table, winner)} · {SEAT_SHORT[seatWindOf({ dealerSeat: view.dealer }, winner)]} · {record?.totalTay ?? 0} Tay{winKoin !== null && ` · ${signed(winKoin)} koin`}</small>}
+          {winner && <small><strong>{seatName(table, winner)}</strong> {SEAT_SHORT[seatWindOf({ dealerSeat: view.dealer }, winner)]} · <span className="banner-tay">{record?.totalTay ?? 0} Tay</span>{winKoin !== null && <> · <span className="banner-koin">{signed(winKoin)} koin</span></>}</small>}
         </p>
         {winner && last && last.winMethod !== 'draw' && (
           <p className="mp-win-chip"><span className={`badge ${last.winMethod === 'tsumo' ? 'badge-round' : 'badge-seat'}`}>
@@ -145,7 +148,7 @@ export function HandResult({ table, state, onClose, onLeave, onStandings }: { ta
           <>
             {last.scoring ? <>
               <p>Tabel <span className={`badge ${last.scoring.mode === 'K' ? 'badge-kim' : 'badge-seat'}`}>{modeLabel(last.scoring.mode)}</span></p>
-              <WinningHandReceipt hand={last.hand} melds={last.melds} flowers={last.flowers ?? []} scoring={last.scoring} winningTileId={last.winningTileId ?? undefined} />
+              <WinningHandReceipt openFirst={openFirst} hand={last.hand} melds={last.melds} flowers={last.flowers ?? []} scoring={last.scoring} winningTileId={last.winningTileId ?? undefined} />
             </> : <>
             <div className="mp-result-hand">
               <TileRow tiles={last.hand} size="md" highlightId={last.winningTileId ?? undefined} />
@@ -153,7 +156,7 @@ export function HandResult({ table, state, onClose, onLeave, onStandings }: { ta
             </div>
             {rows.length > 0 && (
               <table className="mp-breakdown" aria-label="Rincian Tay">
-                <tbody>{rows.map((b, i) => <tr key={i}><td>{b.pattern}</td><td className="num">{b.tay}</td></tr>)}</tbody>
+                <tbody>{rows.map((b, i) => <tr key={i}><td><TayLabel id={b.id} name={b.pattern} /></td><td className="num">{b.tay}</td></tr>)}</tbody>
                 <tfoot><tr className="total-row"><td>Total Tay</td><td className="num">{record?.totalTay ?? 0}</td></tr></tfoot>
               </table>
             )}</>}
@@ -179,6 +182,7 @@ export function HandResult({ table, state, onClose, onLeave, onStandings }: { ta
 }
 
 export interface RemoteTableViewProps {
+  demo?: string;
   table: RemoteTable;
   state: RemoteState;
   optionsOpen: boolean;
@@ -193,7 +197,13 @@ export function focusKind(actions: { canDraw: boolean; canDiscard: boolean; clai
   return actions.canDraw || actions.canDiscard ? 'turn' : null;
 }
 
-export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange, onLeave }: RemoteTableViewProps) {
+/** Ignore the room clock between decisions. Tile IDs distinguish untimed decisions. */
+export function helpDecisionKey(focus: ReturnType<typeof focusKind>, finished: boolean, deadline: number | null, tileId?: string | null) {
+  if (finished) return 'finished';
+  return focus ? [focus, deadline, tileId].join('/') : 'waiting';
+}
+
+export function RemoteTableView({ demo, table, state, optionsOpen, onOptionsOpenChange, onLeave }: RemoteTableViewProps) {
   const remote = useMemo(() => new RemoteController(table), [table]);
   const controller = asGameController(remote);
   const view = state.view!;
@@ -226,6 +236,18 @@ export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange
   const config = state.room?.config;
   const kimEnabled = config ? config.kimMode !== 'off' : !!view.kimFace;
   const focus = focusKind(actions, spectator, finished);
+  const hints = useHints();
+  const guideTrigger = useRef<HTMLButtonElement>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const selected = !!selectedId && actions.discardableTileIds.includes(selectedId);
+  const line = hintLine(demo === 'hint' && !dismissed ? newHints : hints, focus, actions, selected);
+  const decision = helpDecisionKey(focus, finished, view.pendingDecisions.find(d => d.kind === focus)?.deadline ?? null,
+    actions.claim?.tile.id ?? view.drawnTileId);
+  const [helpFor, setHelpFor] = useState(demo === 'help' ? decision : null);
+  useEffect(() => { if (helpFor !== null && helpFor !== decision) setHelpFor(null); }, [decision, helpFor]);
+  useEffect(() => table.subscribeActions(action => recordAction(action.type)), [table]);
+  const kim = !kimEnabled ? null : view.kimFace
+    ? tileText({ ...view.kimFace, id: 'kim-help', isKim: false }) : 'tile KIM';
   return (
     <>
       <KongToast key={`${view.match.startedAt}:${handNo}`} payments={view.liveKong ?? []} nameOf={seat => seatName(table, seat)} skipExisting />
@@ -267,6 +289,11 @@ export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange
         <OpponentPanel seat={pos.right} position="right" controller={controller} names={names} />
         <div className="seat-bottom">
           <HumanArea controller={controller} actions={actions} selectedId={selectedId} onSelect={setSelectedId}
+            tools={<button ref={guideTrigger} type="button" className="arrange-toggle guide-trigger" aria-label="Cara main" onClick={() => setHelpFor(decision)}>?</button>}
+            hint={line ? <span className="hint-line">
+              <span role="status">{line}</span>
+              <button type="button" aria-label="Matikan petunjuk" onClick={() => { guideTrigger.current?.focus(); setDismissed(true); enableHints(false); }}>×</button>
+            </span> : null}
             names={spectator ? spectatorBottomNames(table) : names} facedown={spectator}
             hud={spectator ? undefined : <ActionHud cue={focus === 'turn'} controller={controller} actions={actions} selectedId={selectedId} onSelect={setSelectedId} names={names} />} />
           {finished && !resultOpen && !standingsOpen && (
@@ -274,7 +301,8 @@ export function RemoteTableView({ table, state, optionsOpen, onOptionsOpenChange
           )}
         </div>
       </main>
-      {finished && resultOpen && <HandResult table={table} state={state} onClose={() => setResultOpen(false)} onStandings={showStandings} onLeave={onLeave} />}
+      {helpFor === decision && <TableHelp timed={config?.turnSeconds != null} kim={kim} minimum={view.match.minHuTay} close={() => setHelpFor(null)} />}
+      {finished && resultOpen && <HandResult openFirst={demo === 'tay-open'} table={table} state={state} onClose={() => setResultOpen(false)} onStandings={showStandings} onLeave={onLeave} />}
       {view.matchOver && standingsOpen && <OnlineStandings table={table} state={state} onClose={() => setStandingsOpen(false)} onLeave={onLeave} onLastHand={() => { setStandingsOpen(false); setResultOpen(true); }} />}
     </>
   );

@@ -55,6 +55,20 @@ All three must pass before you report done. For scoring changes, add tests that 
 - **LF line endings only** (`.gitattributes` enforces this). Don't let your editor rewrite a whole file to CRLF.
 - Keep diffs to the task. No drive-by refactors, no new dependencies unless the spec allows them.
 
+## UI principles
+
+Jason asked on 2027-01-01 that all UI work follow UI/UX best practice. Keep it light, not flashy.
+
+- **One primary action per screen.** Sensible defaults up front, rare options folded with their current values visible.
+- **Group related things** in one box and style. The same role looks the same everywhere.
+- **Recognition over recall:** show Tay names, Kim and rule values where the player needs them.
+- **Teach inside the flow,** one short dismissible hint at a time. Remove before adding.
+- **Show progress** (game x/16, seats x/4) and unfinished things (resume room). The Hu moment and final standings deserve the most polish.
+- **Every error says what happened and what to do next,** and no screen is a dead end.
+- **Motion** gives feedback: number pop-in, state swaps, error shake, skeletons. Use 120 to 300 ms, transform, scale and opacity only. Never delay input or a turn timer, and always honour `prefers-reduced-motion`.
+- **Nothing visible to others may reveal a claim option or a drawn tile.**
+- Tap targets are at least 40 px where the layout allows it.
+
 ## Working as a worker
 
 - **Don't commit, push, or bump the version.** The coordinator releases.

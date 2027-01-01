@@ -1,5 +1,5 @@
 /* Admin panel: brand black header, cream page, red accents. */
-.menu-admin { grid-column: 1 / -1; justify-self: center; padding: 4px 14px; border: 1px solid rgba(251, 240, 220, 0.4); border-radius: 999px; color: var(--brand-cream-hi); font-size: 12px; font-weight: 700; text-decoration: none; opacity: 0.8; }
+.menu-admin { grid-column: 1 / -1; justify-self: center; display: inline-flex; align-items: center; min-height: 40px; padding: 4px 14px; border: 1px solid rgba(251, 240, 220, 0.4); border-radius: 999px; color: var(--brand-cream-hi); font-size: 12px; font-weight: 700; text-decoration: none; opacity: 0.8; }
 .menu-admin:hover { opacity: 1; background: rgba(0, 0, 0, 0.3); }
 .menu-admin:focus-visible { outline: 3px solid var(--hl); outline-offset: 2px; }
 

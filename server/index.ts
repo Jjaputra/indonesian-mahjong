@@ -1,5 +1,6 @@
 import { readSettings } from './settings';
-import { countMatch, remaining, type User } from './auth';
+import { countMatch, refundMatch, remaining, type User } from './auth';
+import { askRoom, reserveSeat } from './reserve-seat';
 import { rejectSocket, type Env } from './router';
 import { Room, type RoomData, type Socket } from './room';
 export { default } from './router';
@@ -9,6 +10,8 @@ export class RoomDO implements DurableObject {
   private room!: Room;
   private accountRooms?: { code: string; bucket: number; seats: Map<string, string> };
   private publicRoomsSignature?: string;
+  /** Accounts between their reservation and their seat; other rooms must see them as seated here. */
+  private joining = new Set<string>();
   private peers = new Map<string, WebSocket>();
   constructor(private ctx: DurableObjectState, env: Env) {
     ctx.blockConcurrencyWhile(async () => {
@@ -24,19 +27,30 @@ export class RoomDO implements DurableObject {
         accountUsername: async socket => { const user = await account(socket); return user && user.id === socket.userId ? user.username ?? null : undefined; },
         accountPremium: async socket => { const user = await account(socket); return !!user && user.id === socket.userId && !!user.premium; },
         settings: () => readSettings(env),
-        joinAccount: async (userId, code, confirmed) => {
-          const row = await env.DB?.prepare('SELECT code FROM account_rooms WHERE user_id=?').bind(userId).first<{ code: string }>();
-          if (!row || row.code === code) return null;
-          const other = env.ROOMS.get(env.ROOMS.idFromName(row.code));
-          const headers = { 'X-User-Id': userId };
-          const response = await other.fetch(new Request('https://room/account', { headers }));
-          if (!response.ok) throw new Error('Room verification failed');
-          if (!await response.json()) return null;
-          if (!confirmed) return row.code;
-          const leave = await other.fetch(new Request('https://room/account', { method: 'DELETE', headers }));
-          if (!leave.ok) throw new Error('Room leave failed');
-          return null;
+        joinAccount: async (userId, code, confirmed, seat) => {
+          if (!env.DB) return null;
+          this.joining.add(userId);
+          try {
+            const { held, wrote } = await reserveSeat(env.DB, userId, code, seat, this.seated(userId), confirmed,
+              async (otherCode, method) => !!await askRoom(env.ROOMS, otherCode, userId, method));
+            if (held) this.joining.delete(userId);
+            else if (wrote && this.accountRooms?.code === code) this.accountRooms.seats.set(userId, seat);
+            return held;
+          } catch (error) {
+            // Admit rather than lock out; the next save indexes the seat if no other room holds it.
+            console.warn('Seat reservation failed', error);
+            return null;
+          }
         },
+        releaseAccount: async userId => {
+          this.joining.delete(userId);
+          const code = this.room.data?.code;
+          if (!env.DB || !code || this.seated(userId)) return;
+          this.accountRooms?.seats.delete(userId);
+          try { await env.DB.prepare('DELETE FROM account_rooms WHERE user_id=? AND code=?').bind(userId, code).run(); }
+          catch (error) { console.warn('Seat release failed', error); }
+        },
+        refund: async (userId, key) => { if (env.DB) await refundMatch(env, userId, key); },
         loginRequired: settings.loginRequired,
         authorize: async (socket, key) => {
           const settings = await readSettings(env);
@@ -49,7 +63,7 @@ export class RoomDO implements DurableObject {
         seed: () => Array.from(crypto.getRandomValues(new Uint32Array(148))), log: message => console.warn(message),
         put: async (data, opts) => {
           await ctx.storage.put('room', data);
-          if (env.DB && !opts?.chatOnly) {
+          if (env.DB && !opts?.storageOnly) {
             const host = data.host ? data.people[data.host] : null;
             const humans = Object.values(data.people).filter(p => p.seat).length;
             const listed = data.config.public && !data.session && !data.seatDice && humans < 4 && host && !data.hostTransferPending && [...this.room.sockets.values()].some(s => s.token === data.host);
@@ -70,7 +84,7 @@ export class RoomDO implements DurableObject {
             else for (const id of previous.keys()) if (!seats.has(id))
               statements.push(env.DB.prepare('DELETE FROM account_rooms WHERE user_id=? AND code=?').bind(id, data.code));
             for (const [id, seat] of seats) if (previous?.get(id) !== seat)
-              statements.push(env.DB.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,seat=excluded.seat,last_activity=excluded.last_activity').bind(id, data.code, seat, data.lastActivity));
+              statements.push(env.DB.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET seat=excluded.seat,last_activity=excluded.last_activity WHERE account_rooms.code=excluded.code').bind(id, data.code, seat, data.lastActivity));
             if (statements.length) await env.DB.batch(statements);
             this.accountRooms = { code: data.code, bucket, seats };
           }
@@ -98,6 +112,10 @@ export class RoomDO implements DurableObject {
       if (sockets.some(s => !s.token) || this.room.data?.session?.state.phase === 'CLAIM_WINDOW') await this.room.armPending();
     });
   }
+  private seated(userId: string): boolean {
+    const data = this.room.data;
+    return !!data && (Object.values(data.people).some(p => p.userId === userId && p.seat) || (!!data.creatorPending && data.creatorUserId === userId));
+  }
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/create/') && request.method === 'POST') {
@@ -107,7 +125,7 @@ export class RoomDO implements DurableObject {
       const userId = request.headers.get('X-User-Id');
       if (!userId) return new Response(null, { status: 401 });
       if (request.method === 'DELETE') await this.room.leaveAccount(userId);
-      const seated = this.room.data && (Object.values(this.room.data.people).some(p => p.userId === userId && p.seat) || (this.room.data.creatorPending && this.room.data.creatorUserId === userId));
+      const seated = this.room.data && (this.seated(userId) || this.joining.has(userId));
       return Response.json(seated ? { code: this.room.data!.code, phase: this.room.info().phase } : null);
     }
     if (!this.room.data) return rejectSocket(request, 'room_not_found', 'Room nggak ketemu. Cek lagi kodenya atau minta link baru.');

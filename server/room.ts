@@ -35,6 +35,11 @@ export interface RoomData {
   creatorUserId?: string;
   creatorPending?: boolean;
   matchKey?: string;
+  /**
+   * The one account that may hold a charge for a match that hasn't started. Saved before D1 is charged and dropped
+   * with the save that starts the match. Without seat dice the start was abandoned and the charge is owed back.
+   */
+  charge?: { userId: string; key: string; retryAt?: number };
   matchNames?: Record<Seat, string>;
   config: RoomConfig;
   host: string | null;
@@ -58,7 +63,12 @@ export interface RoomIO {
   /** The verified account's username; null when it has none yet, undefined when the session no longer verifies. */
   accountUsername?(socket: Socket): Promise<string | null | undefined>;
   accountPremium?(socket: Socket): Promise<boolean>;
-  joinAccount?(userId: string, code: string, confirmed: boolean): Promise<string | null>;
+  /** Reserves the account's one seat for this room; returns the other room that keeps it. */
+  joinAccount?(userId: string, code: string, confirmed: boolean, seat: Seat): Promise<string | null>;
+  /** Ends the admission joinAccount began, freeing the reservation if the account got no seat. */
+  releaseAccount?(userId: string): Promise<void>;
+  /** Returns the account's charge for a match that never started. */
+  refund?(userId: string, key: string): Promise<void>;
   settings?(): Promise<{ dailyMatchLimit: number; discardRevealMs: number; loginRequired: boolean }>;
   loginRequired?: boolean;
   authorize?(socket: Socket | undefined, key?: string): Promise<'username_required' | 'login_required' | 'daily_limit' | null>;
@@ -66,8 +76,8 @@ export interface RoomIO {
   token(): string;
   seed(): HandSeed;
   log(message: string): void;
-  /** `chatOnly` marks a write that only added a chat line, so the adapter can skip the D1 account bookkeeping. */
-  put(data: RoomData, opts?: { chatOnly?: boolean }): Promise<void>;
+  /** `storageOnly` marks a write that moves no seat (a chat line, a charge note), so the adapter skips D1 bookkeeping. */
+  put(data: RoomData, opts?: { storageOnly?: boolean }): Promise<void>;
   deleteAll(): Promise<void>;
   setAlarm(at: number | null): Promise<void>;
   send(socket: Socket, message: ServerMessage): void;
@@ -97,6 +107,7 @@ export class Room {
   session: TableSession | null;
   readonly sockets = new Map<string, Socket>();
   private reactionTimes = new Map<string, number>();
+  private admitting?: string;
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private io: RoomIO, data: RoomData | null = null, sockets: Socket[] = []) {
     this.data = data ? structuredClone(data) : null;
@@ -224,7 +235,8 @@ export class Room {
     const waiting = Object.entries(d.people).some(([token, p]) => p.seat && this.connected(token) && !d.ready?.includes(token));
     const continueAt = d.handEndedAt !== null && !this.session?.matchOver ? d.handEndedAt + (waiting ? 120000 : 1) : null;
     const hostAt = !d.hostTransferPending && d.host && !this.connected(d.host) && d.hostOfflineAt != null ? d.hostOfflineAt + 60001 : null;
-    const candidates = [hostAt !== null && hostAt > this.io.now() ? hostAt : null, ...diceTimes, continueAt, this.session?.revealResolutionAt(), d.schedule?.deadline, d.schedule?.botAt, this.cleanupAt(), ...[...this.sockets.values()].map(s => socketExpiry(s, d))].filter((n): n is number => n != null);
+    const refundAt = d.charge && !dice ? d.charge.retryAt : null;
+    const candidates = [hostAt !== null && hostAt > this.io.now() ? hostAt : null, ...diceTimes, refundAt, continueAt, this.session?.revealResolutionAt(), d.schedule?.deadline, d.schedule?.botAt, this.cleanupAt(), ...[...this.sockets.values()].map(s => socketExpiry(s, d))].filter((n): n is number => n != null);
     const earliest = Math.min(...candidates);
     if (earliest <= this.io.now()) {
       if (arming || this.session?.inClaimWindow) {
@@ -235,7 +247,7 @@ export class Room {
     } else await this.io.setAlarm(earliest);
   }
   message(socket: Socket, raw: string): Promise<void> {
-    return this.exclusive(async () => {
+    return this.exclusive(() => this.admission(async () => {
       if (!this.sockets.has(socket.id)) return;
       const now = this.io.now();
       // About 10 messages per second, with a burst of 10 so hello + config + start right after connecting pass.
@@ -283,9 +295,11 @@ export class Room {
         // Admission checks must finish before a confirmed switch can release the old room.
         // A spectator takes no seat, so watching room B never releases the seat in room A.
         if (socket.userId && destination) {
-          const other = await this.io.joinAccount?.(socket.userId, d.code, m.switchRoom === true);
+          const other = await this.reserve(socket.userId, m.switchRoom === true, destination);
           if (other) { this.error(socket, 'current_room', `Kamu masih duduk di room ${other}.`); return; }
         }
+        // Read before changing the room, so a failure here leaves no half-admitted seat.
+        const premium = socket.userId && await this.io.accountPremium?.(socket) ? true : undefined;
         if (!existing) {
           d.people[token] = { name: accountName || uniqueName(name, d.people, token), seat: destination, seatedAt: now };
           if (first) d.host = token;
@@ -312,7 +326,7 @@ export class Room {
           if (seat && d.matchNames) d.matchNames[seat] = accountName;
         }
         d.people[token]!.userId ??= socket.userId; d.people[token]!.sessionHash = socket.sessionHash;
-        d.people[token]!.premium = socket.userId && await this.io.accountPremium?.(socket) ? true : undefined;
+        d.people[token]!.premium = premium;
         if (!d.host && !d.hostTransferPending && d.creatorUserId === socket.userId && socket.userId) {
           if (d.people[token]!.seat) { d.host = token; d.hostTransferPending = false; }
         }
@@ -369,7 +383,7 @@ export class Room {
         this.reactionTimes.set(key, now); socket.lastReaction = now; this.io.attach(socket);
         const line: ChatLine = { id: (d.chat?.at(-1)?.id ?? 0) + 1, at: now, seat: person.seat, name: (person.seat && d.matchNames?.[person.seat]) || person.name, ...body };
         d.chat = [...(d.chat ?? []), line].slice(-CHAT_HISTORY);
-        await this.io.put(structuredClone(d), { chatOnly: true });
+        await this.io.put(structuredClone(d), { storageOnly: true });
         for (const s of this.sockets.values()) if (s.token && d.people[s.token]) this.safeSend(s, { type: 'chat', line });
         return;
       }
@@ -477,16 +491,16 @@ export class Room {
           break;
         }
         case 'sit':
-          if (person.userId) {
-            const other = await this.io.joinAccount?.(person.userId, d.code, false);
-            if (other) { this.error(socket, 'current_room', `Kamu masih duduk di room ${other}.`); return; }
-          }
           if (((await this.io.settings?.())?.loginRequired ?? this.io.loginRequired) && !person.userId) { this.error(socket, 'login_required', 'Masuk pakai Google dulu buat duduk.'); return; }
           if (person.userId && Object.values(d.people).some(p => p !== person && p.userId === person.userId && p.seat)) { this.error(socket, 'seat_taken', 'Akun ini udah punya kursi di room ini.'); return; }
           if (m.seat === 'dong' && !d.host && d.creatorUserId) { this.error(socket, 'seat_taken', 'Kursi Dong buat host yang bikin room.'); return; }
           if (!SEAT_ORDER.includes(m.seat)) { this.error(socket, 'bad_message', 'Kursi nggak valid.'); return; }
           if (Object.values(d.people).some(p => p !== person && p.seat === m.seat)) { this.error(socket, 'seat_taken', 'Kursi udah ada yang duduk.'); return; }
           if (person.seat === m.seat || limited('seatBudgetAt', 4)) return;
+          if (person.userId) {
+            const other = await this.reserve(person.userId, false, m.seat);
+            if (other) { this.error(socket, 'current_room', `Kamu masih duduk di room ${other}.`); return; }
+          }
           person.seat = m.seat; person.seatedAt = now; break;
         case 'stand':
           if (person.seat && (!d.config.allowSpectators || this.info().spectators >= MAX_SPECTATORS)) { this.error(socket, 'room_full', 'Slot penonton penuh atau penonton nggak diizinkan.'); return; }
@@ -504,6 +518,8 @@ export class Room {
           if (!person.seat) { this.error(socket, 'not_seated', 'Host harus duduk dulu buat mulai.'); return; }
           const occupied = Object.values(d.people).filter(p => p.seat !== null);
           if (!d.config.fillWithBots && occupied.length !== 4) { this.error(socket, 'room_full', 'Butuh empat pemain buat mulai.'); return; }
+          // A refund still owed counts against today's allowance until it lands.
+          await this.refund();
           if (!await this.authorize(socket)) return;
           d.matchKey = this.io.token();
           d.seatDice = { groups: [[...SEAT_ORDER]], dice: {}, deadline: now + 15000, botAt: {}, settledAt: null };
@@ -515,7 +531,30 @@ export class Room {
       socket.seat = person.seat; this.io.attach(socket);
       this.handoverHost();
       d.lastActivity = now; await this.save(); this.broadcast(true);
-    });
+    }));
+  }
+  /** Reserves the seat and remembers to settle it when this message is done, however it ends. */
+  private async reserve(userId: string, confirmed: boolean, seat: Seat): Promise<string | null> {
+    this.admitting = userId;
+    return await this.io.joinAccount?.(userId, this.data!.code, confirmed, seat) ?? null;
+  }
+  private async admission(handle: () => Promise<void>): Promise<void> {
+    try { await handle(); }
+    finally {
+      const userId = this.admitting;
+      this.admitting = undefined;
+      if (userId) await this.io.releaseAccount?.(userId);
+    }
+  }
+  /** Gives back a charge whose match never started. If D1 is down the note stays and the alarm tries again. */
+  private async refund(): Promise<void> {
+    const d = this.data!, charge = d.charge;
+    if (!charge) return;
+    try { await this.io.refund?.(charge.userId, charge.key); delete d.charge; }
+    catch {
+      charge.retryAt = this.io.now() + 60000;
+      this.io.log(`Room ${d.code}: refund failed; retry in 60000ms`);
+    }
   }
   private handoverHost(): boolean {
     const d = this.data!;
@@ -591,14 +630,35 @@ export class Room {
     d.matchNames = Object.fromEntries(SEAT_ORDER.map((seat, i) => [seat,
       Object.values(d.people).find(p => p.seat === seat)?.name ?? `Bot ${i + 1}`])) as Record<Seat, string>;
   }
-  private async startMatch(): Promise<void> {
+  /** False: the charge couldn't be settled. Dice and charge note stay, and the overdue alarm tries again. */
+  private async startMatch(): Promise<boolean> {
     const d = this.data!;
     if (!d.config.fillWithBots && Object.values(d.people).filter(p => p.seat).length !== 4) {
       d.seatDice = null;
-      return;
+      await this.refund();
+      return true;
     }
     const host = [...this.sockets.values()].find(s => s.token === d.host) ?? (d.host && d.people[d.host] ? { id: 'offline', ...d.people[d.host] } : undefined);
-    if (!await this.authorize(host, `${d.code}:${d.createdAt}:${d.matchKey ?? d.seatDice!.deadline}`)) { d.seatDice = null; return; }
+    const key = `${d.code}:${d.createdAt}:${d.matchKey ?? d.seatDice!.deadline}`;
+    let allowed: boolean;
+    try {
+      // An earlier try may have charged another account without saving the match. Take that back first.
+      if (d.charge && (d.charge.userId !== host?.userId || d.charge.key !== key)) {
+        await this.io.refund?.(d.charge.userId, d.charge.key);
+        delete d.charge;
+      }
+      if (host?.userId && !d.charge) {
+        const charge = { userId: host.userId, key };
+        // Only a stored note may lead to a charge, so memory follows storage.
+        await this.io.put(structuredClone({ ...d, charge }), { storageOnly: true });
+        d.charge = charge;
+      }
+      allowed = await this.authorize(host, key);
+    } catch (error) {
+      this.io.log(`Room ${d.code}: match start failed, trying again: ${error}`);
+      return false;
+    }
+    if (!allowed) { d.seatDice = null; await this.refund(); return true; }
     const ranking = d.seatDice!.groups.flat();
     for (const p of Object.values(d.people)) if (p.seat) p.seat = SEAT_ORDER[ranking.indexOf(p.seat)]!;
     for (const socket of this.sockets.values()) if (socket.token) { socket.seat = d.people[socket.token]?.seat; this.io.attach(socket); }
@@ -611,6 +671,8 @@ export class Room {
     this.session = TableSession.deserialize(snapshot, this.io.now, this.io.seed);
     for (const [token, p] of Object.entries(d.people)) if (p.seat) this.session.setConnected(p.seat, this.connected(token));
     d.seatDice = null;
+    delete d.charge;
+    return true;
   }
   leaveAccount(userId: string): Promise<void> {
     return this.exclusive(async () => {
@@ -649,6 +711,8 @@ export class Room {
     return this.exclusive(async () => {
       const d = this.data; if (!d) return;
       if (this.io.now() >= this.cleanupAt()) {
+        await this.refund();
+        if (d.charge) { await this.io.put(structuredClone(d), { storageOnly: true }); await this.io.setAlarm(d.charge.retryAt!); return; }
         for (const socket of this.sockets.values()) {
           this.safeSend(socket, { type: 'kicked', reason: 'room_closed' });
           try { this.io.close(socket); } catch { /* already closed */ }
@@ -664,10 +728,14 @@ export class Room {
         this.markOffline(socket);
         if (socket.token) presenceChanged = true;
       }
+      if (d.charge && !d.seatDice && (d.charge.retryAt ?? 0) <= this.io.now()) {
+        await this.refund();
+        await this.io.put(structuredClone(d), { storageOnly: true });
+      }
       let changed = this.handoverHost();
       const dice = d.seatDice;
       if (dice && !this.session) {
-        if (dice.settledAt !== null && this.io.now() >= dice.settledAt + 3000) { await this.startMatch(); changed = true; }
+        if (dice.settledAt !== null && this.io.now() >= dice.settledAt + 3000) { if (await this.startMatch()) changed = true; }
         else if (dice.settledAt === null) {
           for (const seat of dice.groups.flat()) if (!dice.dice[seat] && (this.io.now() >= dice.deadline || (dice.botAt[seat] ?? Infinity) <= this.io.now())) { this.rollSeat(seat); changed = true; }
           if (changed) this.resolveSeats();

@@ -4,6 +4,8 @@ Player requests noted for later. Not scheduled yet.
 
 ## Open (2026-11-22)
 
+- **Opposite room switches (2027-01-01, review):** if two accounts confirm a switch into each other's room at the same moment, both rooms wait for each other. Older than v1.8.18, very rare. Send the leave request after releasing the room's own queue.
+- **History header (2027-01-01, audit):** "Ada Kim / Tanpa Kim" in Riwayat differs from the row badges.
 - **Solo resume patch:** kept in `.agents/solo-resume.patch` in case single player ever comes back.
 
 ## Done in v0.6.0 (2026-11-14)

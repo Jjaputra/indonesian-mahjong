@@ -162,17 +162,21 @@ describe('room pregame options', () => {
   });
   it('changes Kim and its default minimum, turn limits and match limits through the room fields', () => {
     const onChange = vi.fn();
-    const fields = RoomConfigFields({ config: DEFAULT_ROOM_CONFIG, onChange }).props.children;
+    const tree = RoomConfigFields({ config: DEFAULT_ROOM_CONFIG, onChange });
+    const field = (label: string) => {
+      const walk = (node: any): any => Array.isArray(node) ? node.map(walk).find(Boolean) : node?.props?.label === label ? node : node?.props && walk(node.props.children);
+      return walk(tree);
+    };
     for (const mode of ['natural', 'dedicated', 'off']) {
-      fields[0].props.onChange(mode);
+      field('Kim').props.onChange(mode);
       expect(onChange).toHaveBeenLastCalledWith({ kimMode: mode, minHuTay: mode === 'off' ? 3 : 5 });
     }
     for (const turnSeconds of [null, 5, 10, 15, 20, 30, 60]) {
-      fields[2].props.onChange(turnSeconds);
+      field('Waktu giliran').props.onChange(turnSeconds);
       expect(onChange).toHaveBeenLastCalledWith({ turnSeconds });
     }
     for (const timeLimitMinutes of [null, 90]) {
-      fields[3].props.onChange(timeLimitMinutes);
+      field('Batas waktu 90 menit').props.onChange(timeLimitMinutes);
       expect(onChange).toHaveBeenLastCalledWith({ timeLimitMinutes });
     }
   });

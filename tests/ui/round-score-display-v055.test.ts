@@ -51,13 +51,13 @@ describe('v0.5.5 Round Score display', () => {
   const tay = base.scoring.totalTay;
   const opp = (k: number) => ORDER[(ORDER.indexOf(base.winner) + k) % 4]!;
 
-  it('Ce Mo: winner +6T first, every opponent −2T, Σ 0 kit-kit, Total Tay kept, no x2 / Poin', () => {
+  it('Ce Mo: winner +6T first, every opponent −2T, balanced sum hidden, Total Tay kept, no x2 / Poin', () => {
     const html = render(withWin(base, 'tsumo'));
     expect(html).toContain('Total Tay');
     expect(html).toContain('Round Score');
     expect(html).toContain(`Ce Mo: 6 × ${tay} Tay`);
     expect(koinCells(html)).toEqual([`+${6 * tay}`, `${MINUS}${2 * tay}`, `${MINUS}${2 * tay}`, `${MINUS}${2 * tay}`]);
-    expect(html).toContain('Σ 0 · kit-kit ✓');
+    expect(html).not.toContain('Σ 0 · kit-kit ✓');
     expect(html).not.toMatch(/Pengali|x2 \(|Poin</);
     expect(html).toContain(`${tay} Tay · +${6 * tay} koin`);
   });
@@ -85,7 +85,7 @@ describe('v0.5.5 Round Score display', () => {
     expect(seri).toContain('Round Score: semua 0 koin');
   });
 
-  it('Tabel Total Poin: # · Pemain · Koin · Tay · Hu ranked by signed koin, with a Σ 0 footer', () => {
+  it('Tabel Total Poin: # · Pemain · Koin · Tay · Hu ranked by signed koin, no balanced footer', () => {
     let m = createMatch();
     m = recordHand(m, 'nan', true, 7, Date.now(), { winMethod: 'tsumo' });
     m = recordHand(m, 'xi', true, 9, Date.now(), { winMethod: 'ron', discarder: 'dong' });
@@ -95,7 +95,7 @@ describe('v0.5.5 Round Score display', () => {
     // nan +42 −9 = +33; xi −14 +36 = +22; bei −14 −9 = −23; dong −14 −18 = −32
     const koin = [...board.matchAll(/class="num koin [^"]*"><b>([^<]+)<\/b>/g)].map((x) => x[1]);
     expect(koin).toEqual(['+33', '+22', `${MINUS}23`, `${MINUS}32`]);
-    expect(board).toContain('Σ 0 · kit-kit ✓');
+    expect(board).not.toContain('Σ 0 · kit-kit ✓');
     const note = renderToStaticMarkup(createElement(MatchResultNote, { match: m }));
     expect(note).toContain('Total Koin');
     expect(note).toContain('+36');

@@ -5,6 +5,7 @@ import { cleanName, loadPlayerName, normalizeRoomCode, savePlayerName } from '..
 import { RoomConfigFields } from './RoomConfigFields';
 import { PublicChoice } from './PublicTables';
 import { InviteHelp } from './InviteHelp';
+import { codeHint, shake } from '../join-flow';
 
 export type OnlineStep = 'create' | 'join' | 'public';
 
@@ -18,6 +19,12 @@ export interface OnlineMenuProps {
   /** The account row, shown inside the card under the Kembali bar. */
   account?: ReactNode;
   username?: string | null;
+  /** Logged out on the way into a room: show only the login (`account` carries the sentence). */
+  signIn?: boolean;
+  /** The last code tried, kept in the field when the invite link didn't set one. */
+  initialCode?: string;
+  /** `error` is about the room code: show it under the field and shake it. */
+  wrongCode?: boolean;
   onCreate: (config: RoomConfig, name: string) => void;
   onJoin: (code: string, name: string) => void;
   onBack: () => void;
@@ -32,16 +39,24 @@ function NameField({ value, onChange }: { value: string; onChange: (value: strin
   );
 }
 
-export function OnlineMenu({ inviteCode, initialStep = 'create', initialPublic = false, busy, error, account, username, onCreate, onJoin, onBack }: OnlineMenuProps) {
+export function OnlineMenu({ inviteCode, initialStep = 'create', initialPublic = false, busy, error, account, username, signIn = false, initialCode = '', wrongCode = false, onCreate, onJoin, onBack }: OnlineMenuProps) {
   const signedIn = username !== undefined;
   const screen = inviteCode ? 'join' : initialStep;
   const [name, setName] = useState(loadPlayerName);
-  const [code, setCode] = useState(inviteCode ?? '');
+  const [code, setCode] = useState(inviteCode ?? initialCode);
+  const [hint, setHint] = useState<string | null>(null);
+  const [edited, setEdited] = useState(false);
   const [config, setConfig] = useState<RoomConfig>({ ...DEFAULT_ROOM_CONFIG, public: initialPublic });
   const [help, setHelp] = useState(false);
   const patch = (next: Partial<RoomConfig>) => setConfig(c => ({ ...c, ...next }));
   const playerName = username ?? name;
   const nameOk = cleanName(playerName).length > 0;
+  const codeProblem = hint ?? (wrongCode && !edited ? error : null);
+  const typeCode = (input: HTMLInputElement) => {
+    const next = codeHint(input.value);
+    if (next) shake(input);
+    setHint(next); setEdited(true); setCode(normalizeRoomCode(input.value));
+  };
 
   const submitCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -58,16 +73,15 @@ export function OnlineMenu({ inviteCode, initialStep = 'create', initialPublic =
 
   return (
     <main className="main-menu">
-      <section className="menu-card mp-card" aria-label={screen === 'create' ? 'Buat room' : 'Gabung room'}>
+      <section className={`menu-card mp-card${signIn ? ' is-signin' : ''}`} aria-label={screen === 'create' ? 'Buat room' : 'Gabung room'}>
         <div className="mp-bar">
           <button type="button" className="mp-link" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" /> Kembali</button>
           <button type="button" className="mp-link" onClick={() => setHelp(true)}><HelpCircle size={16} aria-hidden="true" /> Cara undang teman</button>
         </div>
         {account}
-        {error && <p className="mp-error" role="alert">{error}</p>}
+        {error && !(wrongCode && screen === 'join' && !signIn) && <p className="mp-error" role="alert">{error}</p>}
 
-
-        {screen === 'create' && (
+        {!signIn && screen === 'create' && (
           <form onSubmit={submitCreate}>
             <h2>Buat room</h2>
             {signedIn ? <p className="mp-playing-as">Main sebagai <strong>{username}</strong></p> : <NameField value={name} onChange={setName} />}
@@ -81,14 +95,15 @@ export function OnlineMenu({ inviteCode, initialStep = 'create', initialPublic =
           </form>
         )}
 
-        {screen === 'join' && (
+        {!signIn && screen === 'join' && (
           <form onSubmit={submitJoin}>
             <h2>Gabung room</h2>
             <label className="mp-field">
               <span className="menu-option-label">Kode room</span>
               <input className="mp-code-input" type="text" value={code} inputMode="text" autoCapitalize="characters" autoComplete="off" spellCheck={false}
-                maxLength={ROOM_CODE_LENGTH} placeholder="ABC234" aria-label="Kode room" onChange={e => setCode(normalizeRoomCode(e.target.value))} />
+                maxLength={ROOM_CODE_LENGTH} placeholder="ABC234" aria-label="Kode room" aria-invalid={codeProblem !== null} ref={wrongCode ? shake : undefined} onChange={e => typeCode(e.target)} />
             </label>
+            {codeProblem && <p className="mp-error" role="alert">{codeProblem}</p>}
             {signedIn ? <p className="mp-playing-as">Main sebagai <strong>{username}</strong></p> : <NameField value={name} onChange={setName} />}
             <div className="menu-choices">
               <button type="submit" className="btn btn-primary menu-choice" disabled={!nameOk || !isRoomCode(code) || busy}>

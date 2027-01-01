@@ -38,7 +38,7 @@ it('writes once for unchanged seats despite activity, names, ordering, spectator
   await io.put(data);
   data.lastActivity++; data.people.a!.name = 'Renamed';
   data.people = { spectator: { name: 'S', userId: 'watcher', seat: null }, b: data.people.b!, a: data.people.a! };
-  await io.put(data); await io.put(data, { chatOnly: true }); await io.put(data);
+  await io.put(data); await io.put(data, { storageOnly: true }); await io.put(data);
   expect(db.batch).toHaveBeenCalledTimes(1);
   expect(storage.put).toHaveBeenCalledTimes(4);
 });
@@ -65,7 +65,7 @@ it('resets the cache on deleteAll and starts fresh after eviction', async () => 
 
 it('retries a failed batch and does not cache chat-only writes', async () => {
   const { io, data, db } = await fixture();
-  await io.put(data, { chatOnly: true }); expect(db.batch).not.toHaveBeenCalled();
+  await io.put(data, { storageOnly: true }); expect(db.batch).not.toHaveBeenCalled();
   db.batch.mockRejectedValueOnce(new Error('unavailable'));
   await expect(io.put(data)).rejects.toThrow('unavailable');
   await io.put(data); await io.put(data); expect(db.batch).toHaveBeenCalledTimes(2);
@@ -85,7 +85,7 @@ it('lists on value changes and unlists full, private, started and hostless rooms
   const writes = () => db.prepare.mock.calls.filter(([sql]) => sql.includes('public_rooms')).length;
   await io.put(data); expect(writes()).toBe(1);
   expect(statement.bind).toHaveBeenCalledWith('ABCDEF', 'A', 0, 2, JSON.stringify(data.config), 1);
-  data.lastActivity++; await io.put(data); await io.put(data, { chatOnly: true }); expect(writes()).toBe(1);
+  data.lastActivity++; await io.put(data); await io.put(data, { storageOnly: true }); expect(writes()).toBe(1);
   data.people.b!.seat = null; await io.put(data); expect(writes()).toBe(2);
   data.people.b!.seat = 'nan'; await io.put(data); expect(writes()).toBe(3);
   data.people.c = { name: 'C', seat: 'xi' }; data.people.d = { name: 'D', seat: 'bei' };

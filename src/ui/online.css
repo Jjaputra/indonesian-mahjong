@@ -69,7 +69,7 @@
 .mp-account.is-in .mp-account-actions { grid-area: actions; }
 .mp-account-allowance { grid-area: allowance; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .mp-account-allowance .mp-pill { max-width: 100%; white-space: normal; }
-.mp-account-optin { grid-area: optin; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; }
+.mp-account-optin { grid-area: optin; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; }
 .mp-account-optin input { flex: none; margin: 0; }
 .mp-account p { margin: 0; }
 .mp-account-note { font-weight: 600; text-align: left; }
@@ -89,10 +89,25 @@
    the menu grid past the viewport, pushing the card off-centre and letting the page pan sideways. */
 .main-menu > .mp-pill { min-width: 0; max-width: min(600px, 100%); margin: 0 0 12px; padding: 6px 14px; border-radius: 12px; line-height: 1.4; text-align: center; white-space: normal; overflow-wrap: break-word; overflow-wrap: anywhere; }
 .mp-account-actions { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
-.mp-account .mp-link { min-height: 32px; padding: 2px 8px; }
+.mp-account .mp-link { min-height: 40px; padding: 2px 8px; }
+/* Compact: one row (name, allowance) that opens to everything else. */
+.mp-account.is-compact { display: block; padding: 0 10px; }
+.mp-account.is-compact summary { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; list-style: none; }
+.mp-account.is-compact summary::-webkit-details-marker { display: none; }
+.mp-account.is-compact .mp-account-who { flex: 1 1 auto; }
+.mp-account-left { flex: none; font-size: 12px; font-weight: 700; }
+.mp-account.is-compact summary > svg { flex: none; }
+.mp-account.is-compact [open] > summary > svg { transform: rotate(180deg); }
+.mp-account-more { display: grid; justify-items: start; gap: 6px; padding: 4px 0 8px; }
+.mp-account-more > * { grid-area: auto !important; }
+.main-menu .menu-card > .mp-account { margin: 14px 0 0; }
+.mp-card.is-signin .mp-account.is-out { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 18px 12px; }
+.mp-card.is-signin .mp-account-note { text-align: center; font-size: 17px; }
+.mp-card.is-signin .mp-google { justify-content: center; }
 .mp-account-error { grid-column: 1 / -1; padding: 4px 10px; border: 1px solid #d3a59f; border-radius: 8px; background: var(--bad-soft); color: var(--bad); font-weight: 600; text-align: center; }
 .mp-account-standalone { width: min(100% - 16px, 600px); margin: 10px auto 0; }
 .mp-account-standalone .mp-account { margin: 0; }
+.mp-lobby .mp-account { margin: 12px 0 0; }
 @media (max-width: 560px) {
   .mp-account { grid-template-columns: minmax(0, 1fr) auto; }
   .mp-account.is-out { grid-template-columns: minmax(0, 1fr); }
@@ -224,6 +239,7 @@
 .mp-public-list .mp-pill { margin-left: 8px; }
 .mp-public-list p { margin: 8px 0 0; }
 .mp-public-list button { flex-shrink: 0; }
+.mp-card .btn { min-height: 40px; }
 
 .mp-username-picker form { display: grid; gap: 12px; }
 .mp-playing-as { overflow-wrap: anywhere; }
@@ -233,7 +249,7 @@
 .mp-referral-toast { font-size: 12px; color: var(--good); }
 /* WhatsApp green so the share reads as a button on both the felt and cream panels. */
 .mp-share-wa {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 14px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 14px;
   border: 2px solid #064e3b; border-radius: 999px; background: #25d366; color: #052e16;
   font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
@@ -242,9 +258,8 @@
 /* Dark ring plus cream halo, so focus shows on the felt and on cream panels. */
 .mp-share-wa:focus-visible { outline: 3px solid #052e16; outline-offset: 2px; box-shadow: 0 0 0 7px var(--hl); }
 
-/* "Still seated elsewhere" confirmations: a small dialog over the menu, not a card above it. */
-.panel.mp-confirm { width: min(420px, 100%); }
-.mp-confirm .panel-body p { margin: 0 0 6px; line-height: 1.45; }
+/* "Still seated elsewhere" confirmations. */
+.mp-confirm p { margin: 0 0 6px; line-height: 1.45; }
 
 /* Front-menu energy bar: host matches left today, banked bonus, reset countdown, + opens the how-to. */
 .match-energy { display: grid; justify-items: center; gap: 6px; margin: 0 auto 12px; width: fit-content; max-width: 100%; }
@@ -260,7 +275,7 @@
 .match-energy-count { font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
 .match-energy-bank { padding: 1px 8px; border-radius: 999px; background: #f4d475; color: #513600; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .match-energy-plus {
-  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 2px solid #064e3b; border-radius: 50%;
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 2px solid #064e3b; border-radius: 50%;
   background: #25d366; color: #052e16; cursor: pointer; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 .match-energy-plus:hover { background: #3ee07a; }
@@ -274,3 +289,39 @@
 .match-help-ways li { display: grid; gap: 2px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2, rgba(0, 0, 0, 0.03)); }
 .match-help-ways span { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .match-help .mp-referral-share { justify-self: start; }
+
+/* ---------- Lobby: seats first, Mulai on the first screen ---------- */
+.mp-lobby-grid { display: grid; gap: 12px; }
+.mp-lobby-grid > * { min-width: 0; }
+.mp-seats-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mp-seats-head h2 { font-size: 20px; }
+.mp-seats-head .online-connection { margin-left: auto; }
+.mp-lobby .mp-seats { gap: 6px; margin-top: 8px; }
+.mp-lobby .mp-seat { align-content: center; gap: 0 8px; min-height: 50px; padding: 4px 10px; }
+.mp-lobby :is(.mp-seat-wind, .mp-seat-name) { grid-column: 1; }
+.mp-lobby .mp-seat .btn { grid-row: 1 / span 2; grid-column: 2; }
+.mp-lobby .menu-eyebrow { margin-bottom: 4px; text-align: center; }
+.mp-lobby .mp-code { font-size: clamp(30px, 9vw, 40px); }
+.mp-lobby .mp-share { margin-top: 8px; }
+.app.is-menu .mp-lobby .menu-choices { margin: 10px 0 0; }
+.app.is-menu .mp-lobby .menu-choice { min-height: 64px; padding: 8px 12px; }
+/* Disabled Mulai goes dull rather than faded, so the reason on it stays readable. */
+.app.is-menu .mp-lobby .menu-choice.btn-primary:disabled { opacity: 1; background: #34463b; border-color: rgba(243, 231, 201, 0.4); box-shadow: none; transform: none; }
+.mp-pop { animation: mp-pop 0.18s ease-out; }
+@keyframes mp-pop { from { transform: scale(0.4); opacity: 0; } }
+@media (min-width: 700px) {
+  .mp-lobby-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 20px; }
+  .app.is-menu .menu-card.mp-lobby { max-width: 760px; }
+}
+/* Phone landscape: tighter rows so the seats and Mulai share one screen. */
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 500px) {
+  .app.is-menu .menu-card.mp-lobby { padding-top: 10px; }
+  .mp-lobby .mp-seats { gap: 4px; margin-top: 4px; }
+  .mp-lobby .mp-seat { min-height: 46px; padding-block: 2px; }
+}
+
+/* Skeleton rows while a list or a room loads. */
+.mp-skeleton { display: grid; gap: 8px; margin: 14px 0; }
+.mp-skeleton span { height: 44px; border-radius: 12px; background: currentColor; opacity: 0.14; animation: mp-skeleton 1.2s ease-in-out infinite alternate; }
+@keyframes mp-skeleton { to { opacity: 0.26; } }
+.mp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [1.8.19] - 2027-01-01
+### Added
+- New players see one short hint at the table, such as "Pilih tile → Buang", for their first few turns and claims. × or Pengaturan turns it off.
+- A "?" button at the table opens "Cara main": the basic moves, this table's Kim and minimum Tay, and the full Tay list.
+- Tap a Tay name on the Hu result to read what it means.
+- The lobby shows "Duduk 2/4", and a disabled Mulai says why.
+### Changed
+- An invite opened without an account shows only the Google button and the room it leads to. The seat follows by itself after login.
+- A wrong room code stays in the field, with the reason under it. A refused join shows the reason and a way back to the menu.
+- Buat room shows the main choices first. The rest are folded under "Aturan lain", with their current values visible.
+- The account panel is one compact row in the lobby and on the join screens; the front menu keeps the full panel.
+- Tay, koin and the match winner pop in briefly on the result and standings. Phones set to reduce motion get no animation.
+- The koin total line shows only when a match doesn't add up to zero.
+### Fixed
+- When a login runs out inside a room, the sign-in button appears and the same seat comes back after login.
+- When the server limits connections, the game waits longer between tries instead of retrying every few seconds.
+- A match start charges exactly one account, even if the server hiccups or the host changes at that moment. A match that never starts gives the match back, bonus included.
+- One account can hold only one seat, even when two devices join different rooms at the same moment. A broken room no longer locks its players out of other rooms.
+- A match start interrupted by a database outage continues by itself.
+
 ## [1.8.18] - 2027-01-01
 ### Added
 - An invite link pasted in WhatsApp now shows a preview picture, title and description.

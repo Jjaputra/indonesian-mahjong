@@ -101,6 +101,14 @@ export async function countMatch(env: AuthEnv, userId: string | undefined, key: 
   if (result.meta.changes) return null;
   return await db.prepare('SELECT match_key FROM daily_matches WHERE user_id=? AND match_key=?').bind(userId, key).first() ? null : 'daily_limit';
 }
+/** Undoes countMatch for a match that never started, returning the banked bonus if it spent one. Safe to repeat. */
+export async function refundMatch(env: AuthEnv, userId: string, key: string): Promise<void> {
+  const db = env.DB!;
+  await db.batch([
+    db.prepare('UPDATE users SET bonus_matches=bonus_matches+1 WHERE id=? AND EXISTS (SELECT 1 FROM daily_matches WHERE user_id=? AND match_key=? AND charged_bonus=1)').bind(userId, userId, key),
+    db.prepare('DELETE FROM daily_matches WHERE user_id=? AND match_key=?').bind(userId, key),
+  ]);
+}
 export async function authRoute(request: Request, env: AuthEnv, cors: Record<string, string>): Promise<Response> {
   const path = new URL(request.url).pathname;
   const respond = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store', ...headers } });

@@ -45,7 +45,7 @@ describe('v0.5.7 Kong koin display', () => {
     // Hu rows (+20, −10, −5, −5), then totals in the same order: xi +20−5, dong −10−1, bei −5−5, nan −5+11
     expect(koinCells(html)).toEqual(['+20', `${MINUS}10`, `${MINUS}5`, `${MINUS}5`, '+15', `${MINUS}11`, `${MINUS}10`, '+6']);
     expect(totals(html)).toContain('Hu +20 · Kong ' + MINUS + '5');
-    expect(html.match(/Σ 0 · kit-kit ✓/g)).toHaveLength(1);
+    expect(html).not.toContain('kit-kit');
   });
 
   it('Seri with kongs: only the Kong section and totals', () => {
@@ -56,7 +56,7 @@ describe('v0.5.7 Kong koin display', () => {
     expect(html).toContain('hanya Kong');
     expect(html).toContain('Kong saja');
     expect(koinCells(html)).toEqual([`${MINUS}1`, '+11', `${MINUS}5`, `${MINUS}5`]);
-    expect(html).toContain('Σ 0 · kit-kit ✓');
+    expect(html).not.toContain('Σ 0 · kit-kit ✓');
   });
 
   it('Seri without kongs keeps "0 koin semua"', () => {
@@ -74,7 +74,7 @@ describe('v0.5.7 Kong koin display', () => {
     // xi +30 −5 = +25; nan −10 +11 = +1; dong −10 −1 = −11; bei −10 −5 = −15
     expect(board).toMatch(/Bot Seberang[\s\S]*?<b>\+25<\/b>/);
     expect(board).toMatch(/Bot Kanan[\s\S]*?<b>\+1<\/b>/);
-    expect(board).toContain('Σ 0 · kit-kit ✓');
+    expect(board).not.toContain('Σ 0 · kit-kit ✓');
     const quiet = renderToStaticMarkup(createElement(MatchScoreboard, { match: m, hand: 2, prevailingWind: 'dong', dealer: 'nan' }));
     expect(quiet).not.toContain('kong-chip');
   });
