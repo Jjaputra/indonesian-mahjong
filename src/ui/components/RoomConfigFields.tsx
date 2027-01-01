@@ -2,6 +2,7 @@ import type { KimMode } from '../../core/types';
 import type { RoomConfig } from '../../net/protocol';
 import type { AIDifficulty } from '../../storage';
 import { DIFFICULTY_LABEL } from '../labels';
+import { moreRulesSummary } from '../join-flow';
 import { MenuChoice } from './MainMenu';
 
 interface Option<T> { value: T; label: string; note: string }
@@ -34,17 +35,20 @@ const WATCH_OPTIONS: readonly Option<boolean>[] = [
   { value: false, label: 'Tidak', note: 'Nggak ada penonton, cuma pemain yang duduk.' },
 ];
 
-/** The Buat Room fields; the host also edits them in the lobby. */
+/** The Buat Room fields; the host also edits them in the lobby. Rare options are folded, their values stay readable. */
 export function RoomConfigFields({ config, onChange }: { config: RoomConfig; onChange: (patch: Partial<RoomConfig>) => void }) {
   return (
     <>
       <MenuChoice label="Kim" value={config.kimMode} options={KIM_OPTIONS} onChange={kimMode => onChange({ kimMode, minHuTay: kimMode === 'off' ? 3 : 5 })} />
-      <MenuChoice label="Min Tay" value={config.minHuTay} options={MIN_TAY_OPTIONS} onChange={minHuTay => onChange({ minHuTay })} />
       <MenuChoice label="Waktu giliran" value={config.turnSeconds} options={TURN_OPTIONS} onChange={turnSeconds => onChange({ turnSeconds })} />
-      <MenuChoice label="Batas waktu 90 menit" value={config.timeLimitMinutes} options={LIMIT_OPTIONS} onChange={timeLimitMinutes => onChange({ timeLimitMinutes })} />
-      <MenuChoice label="Kursi kosong" value={config.fillWithBots} options={BOT_FILL_OPTIONS} onChange={fillWithBots => onChange({ fillWithBots })} />
-      {config.fillWithBots && <MenuChoice label="Level bot" value={config.botLevel} options={BOT_LEVEL_OPTIONS} onChange={botLevel => onChange({ botLevel })} />}
-      <MenuChoice label="Penonton" value={config.allowSpectators} options={WATCH_OPTIONS} onChange={allowSpectators => onChange({ allowSpectators })} />
+      <details className="mp-fold">
+        <summary><strong>Aturan lain</strong><span>{moreRulesSummary(config).join(' · ')}</span></summary>
+        <MenuChoice label="Min Tay" value={config.minHuTay} options={MIN_TAY_OPTIONS} onChange={minHuTay => onChange({ minHuTay })} />
+        <MenuChoice label="Batas waktu 90 menit" value={config.timeLimitMinutes} options={LIMIT_OPTIONS} onChange={timeLimitMinutes => onChange({ timeLimitMinutes })} />
+        <MenuChoice label="Kursi kosong" value={config.fillWithBots} options={BOT_FILL_OPTIONS} onChange={fillWithBots => onChange({ fillWithBots })} />
+        {config.fillWithBots && <MenuChoice label="Level bot" value={config.botLevel} options={BOT_LEVEL_OPTIONS} onChange={botLevel => onChange({ botLevel })} />}
+        <MenuChoice label="Penonton" value={config.allowSpectators} options={WATCH_OPTIONS} onChange={allowSpectators => onChange({ allowSpectators })} />
+      </details>
     </>
   );
 }

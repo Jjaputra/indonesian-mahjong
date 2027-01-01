@@ -2710,6 +2710,8 @@ select {
 }
 .menu-segments button:focus-visible { outline: 3px solid var(--hl); outline-offset: 2px; }
 .menu-option-note { color: var(--brand-cream-hi); font-size: 12px; line-height: 1.4; }
+/* The same field label on the felt and on a cream card: take the card's text colour. */
+.mp-username-picker .menu-option-label { color: inherit; }
 .app.is-menu .menu-choices { margin: 22px 0 4px; }
 .app.is-menu .menu-choice {
   min-height: 80px;
@@ -3103,7 +3105,7 @@ select {
 .menu-online { min-height: 72px; }
 .mp-bar { display: flex; justify-content: space-between; gap: 8px; margin: -6px 0 10px; }
 .mp-link {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 8px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 8px;
   border: 0; border-radius: 8px; background: transparent; color: var(--felt-ink, inherit);
   font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; opacity: 0.9;
 }
@@ -3138,10 +3140,7 @@ select {
 .mp-seat-name svg { color: var(--hl); flex: none; }
 .mp-seat .btn { min-height: 40px; grid-row: 2; grid-column: 2; }
 .mp-offline { background: var(--bad-soft); color: var(--bad); border-color: #d3a59f; }
-.mp-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; margin: 16px 0 0; }
-.mp-rules div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(243, 231, 201, 0.18); font-size: 13px; }
-.mp-rules dt { opacity: 0.8; }
-.mp-rules dd { margin: 0; font-weight: 700; text-align: right; }
+.mp-rules { margin: 12px 0 0; font-size: 12px; line-height: 1.6; text-align: center; }
 .mp-note { margin: 10px 0 0; text-align: center; }
 .mp-help-steps, .mp-help-limits { margin: 0; padding-left: 20px; line-height: 1.6; }
 .mp-help-sub { margin: 16px 0 6px; font-size: 14px; }
@@ -3177,8 +3176,21 @@ select {
   .mp-countdown span, .mp-countdown b { display: none; }
   .mp-countdown i { height: 5px; border-radius: 0 3px 3px 0; }
 }
-.mp-config { margin-top: 14px; }
-.mp-config summary { cursor: pointer; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; color: var(--hl); }
+/* Folded options: the summary names the current values. */
+.mp-fold { margin-top: 14px; padding: 0 12px; border: 1px solid rgba(243, 231, 201, 0.3); border-radius: 12px; }
+.mp-fold[open] { padding-bottom: 12px; }
+.mp-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 48px; padding: 6px 0; cursor: pointer; list-style: none; font-size: 12px; line-height: 1.5; }
+.mp-fold > summary::-webkit-details-marker { display: none; }
+.mp-fold > summary > * { grid-column: 1; }
+.mp-fold > summary strong { color: var(--hl); font-size: 13px; letter-spacing: 0.04em; }
+.mp-fold > summary::after { content: '▾'; grid-column: 2; grid-row: 1 / span 2; font-size: 16px; }
+.mp-fold[open] > summary::after { transform: rotate(180deg); }
+/* Phones: keep the seven turn-time buttons wide enough to tap inside the fold. */
+@media (max-width: 400px) {
+  .menu-segments { gap: 2px; padding: 3px; }
+  .mp-fold { padding-inline: 3px; }
+  .mp-fold > summary { padding-inline: 8px; }
+}
 .badge-presence { background: var(--bad-soft); color: var(--bad); border-color: #d3a59f; }
 /* Spectators: the bottom hand is all tile backs, standing like the opponents' racks. */
 .table-felt .hand-row > .tile.tile-back { border: 0; background: linear-gradient(var(--tile-back) 0 78%, var(--tile-side) 78%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 var(--tile-back-edge), 0 4px 6px rgba(0, 0, 0, 0.35); }

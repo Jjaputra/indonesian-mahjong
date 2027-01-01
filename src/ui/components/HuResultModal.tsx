@@ -1,3 +1,4 @@
+import { TayLabel } from './TayLabel';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, Check, Copy, RotateCcw, Trophy } from 'lucide-react';
 import type { Seat, Tile } from '../../core/types';
@@ -64,7 +65,7 @@ function roundScoreLines(outcome: Extract<GameOutcome, { kind: 'hu' }>): string[
 }
 
 /** Receipt Tay table (pattern rows, Total Tay) plus the minimum-Hu / Lew Fit line. */
-export function TayBreakdown({ scoring: r }: { scoring: ScoringResult }) {
+export function TayBreakdown({ scoring: r, openFirst }: { openFirst?: boolean; scoring: ScoringResult }) {
   const valid = r.isValidHu;
   return (
     <>
@@ -77,10 +78,10 @@ export function TayBreakdown({ scoring: r }: { scoring: ScoringResult }) {
           </tr>
         </thead>
         <tbody>
-          {r.patterns.filter((p) => p.id !== 13).map((p) => (
-            <tr key={p.id}>
+          {r.patterns.filter((p) => p.id !== 13).map((p, i) => (
+            <tr key={i}>
               <td className="pid">{p.id}</td>
-              <td>{p.name}</td>
+              <td><TayLabel id={p.id} name={p.name} initial={openFirst && i === 0} /></td>
               <td className="num">{p.tay}</td>
             </tr>
           ))}
@@ -135,7 +136,7 @@ export function RoundScoreBlock({ outcome, kongPayments = [], nameOf = (s) => PL
             );
           })}
         </ul>
-        {!kongPayments.length && <p className={`round-score-sum${huSum === 0 ? '' : ' is-off'}`}>Σ {signedKoin(huSum)}{huSum === 0 ? ' · kit-kit ✓' : ' · tidak seimbang'}</p>}
+        {!kongPayments.length && huSum !== 0 && <p className="round-score-sum is-off">Σ {signedKoin(huSum)} · tidak seimbang</p>}
       </> : <h3>Round Score <small>Hu 0 koin · hanya Kong</small></h3>}
       {kongPayments.length > 0 && <KongSection payments={kongPayments} hu={rs?.deltas ?? null} order={order} nameOf={nameOf} />}
     </section>
@@ -168,7 +169,7 @@ function KongSection({ payments, hu, order, nameOf }: { payments: readonly KongP
         </li>
       ))}
     </ul>
-    <p className={`round-score-sum${sum === 0 ? '' : ' is-off'}`}>Σ {signedKoin(sum)}{sum === 0 ? ' · kit-kit ✓' : ' · tidak seimbang'}</p>
+    {sum !== 0 && <p className="round-score-sum is-off">Σ {signedKoin(sum)} · tidak seimbang</p>}
   </>;
 }
 
@@ -264,7 +265,8 @@ export function HuResultModal({ outcome, onClose, onNewGame, onNextHand, onStand
   );
 }
 
-export function WinningHandReceipt({ hand, melds, flowers, scoring: r, winningTileId }: {
+export function WinningHandReceipt({ hand, melds, flowers, scoring: r, winningTileId, openFirst }: {
+  openFirst?: boolean;
   hand: Tile[]; melds: import('../../core/types').Meld[]; flowers: Tile[]; scoring: ScoringResult; winningTileId?: string;
 }) {
   return <>
@@ -284,6 +286,6 @@ export function WinningHandReceipt({ hand, melds, flowers, scoring: r, winningTi
       )}
     </div>
 
-    <TayBreakdown scoring={r} />
+    <TayBreakdown scoring={r} openFirst={openFirst} />
   </>;
 }

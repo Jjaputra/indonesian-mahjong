@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { openAuth, signOut } from '../../src/net/auth';
 import { AccountPanel, OnlineScreen } from '../../src/ui/components/OnlineScreen';
+import { OnlineMenu } from '../../src/ui/components/OnlineMenu';
 import App from '../../src/App';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,12 +28,20 @@ it('offers the account room on a device without a local seat token and keeps ema
   await signOut();
 });
 
-it('keeps an invite code beside the Google login card while logged out', async () => {
+it('shows one thing on an invite while logged out: the sentence and the Google button', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/auth/config')
     ? Response.json({ loginRequired: true }) : new Response(null, { status: 401 })));
   await openAuth('https://mp.example');
-  const html = renderToStaticMarkup(createElement(OnlineScreen, { server: 'https://mp.example', inviteCode: 'ABCDEF', resume: false, onTableChange: noop, optionsOpen: false, onOptionsOpenChange: noop, onExit: noop }));
-  expect(html).toContain('Masuk pakai Google dulu buat gabung ke room ABCDEF');
+  const account = createElement(AccountPanel, { onError: noop, compact: true, note: 'Masuk pakai Google buat gabung ke room ABCDEF' });
+  const html = renderToStaticMarkup(createElement(OnlineMenu, { inviteCode: 'ABCDEF', signIn: true, account, busy: false, error: null, onCreate: noop, onJoin: noop, onBack: noop }));
+  expect(html).toContain('Masuk pakai Google buat gabung ke room ABCDEF');
   expect(html).toContain('class="mp-google"');
-  expect(html).toContain('value="ABCDEF"');
+  expect(html).not.toMatch(/<form|<input|>Gabung<|Masuk pakai Google dulu/);
+});
+
+it('waits with a skeleton, not the login, until the account is known', () => {
+  const html = renderToStaticMarkup(createElement(OnlineScreen, { server: 'https://mp.example', inviteCode: 'ABCDEF', resume: false, onTableChange: noop, optionsOpen: false, onOptionsOpenChange: noop, onExit: noop }));
+  expect(html).toContain('Menyambung…');
+  expect(html).toContain('mp-skeleton');
+  expect(html).not.toContain('mp-google');
 });

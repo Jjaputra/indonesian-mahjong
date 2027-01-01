@@ -72,7 +72,7 @@ describe('v0.5.2 result standings', () => {
     expect(rows.filter((r) => r.cls.includes('is-winner'))).toHaveLength(1);
     // Bot Seberang won this game and, after Bot Kanan's earlier Hu, deals next.
     expect(html).toMatch(/is-winner"><td class="rank">2<\/td><th scope="row">Bot Seberang<svg[^]*?aria-label="Dealer berikutnya"[^]*?<\/th><td class="num gained is-plus">\+42<\/td><td class="num total koin is-plus">\+18<\/td>/);
-    expect(html).toContain('kit-kit');
+    expect(html).not.toContain('kit-kit');
   });
 
   it('final standings use the same table with the champion highlighted', () => {

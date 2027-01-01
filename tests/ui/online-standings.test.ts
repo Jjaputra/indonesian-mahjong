@@ -10,6 +10,7 @@ import { roomInfo } from '../net/fake-transport';
 const hooks = vi.hoisted(() => ({ slots: [] as unknown[], index: 0, effects: [] as (() => void)[] }));
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useMemo: (fn: () => unknown) => fn(),
   useState: (initial: unknown) => {
     const i = hooks.index++;
@@ -30,7 +31,7 @@ function fixture() {
   for (let i = 0; i < 16; i++) match = recordHand(match, i < 10 ? 'nan' : 'dong', true, 6, 1000 + i, { winMethod: 'tsumo' });
   const state = { view: { ...session.viewFor('dong'), match }, room: roomInfo({ seats: roomInfo().seats.map((s, i) => ({ ...s, bot: false, name: ['Jason', 'Disa', 'Liong', 'Ce Mo'][i]! })) }),
     seat: 'dong', host: false, log: [], joined: true, ended: null } as unknown as RemoteState;
-  const table = { getState: () => state, serverNow: () => 1000, now: () => 1000, rematch: vi.fn() } as unknown as RemoteTable;
+  const table = { getState: () => state, serverNow: () => 1000, now: () => 1000, subscribeActions: vi.fn(), rematch: vi.fn() } as unknown as RemoteTable;
   return { state, table };
 }
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
@@ -97,7 +98,7 @@ it('uses online names, correct ranking and zero sum, a crown, own highlight and 
   expect(html).toContain('Pemenang meja: Disa');
   expect(html).toMatch(/<td class="rank">1<\/td><th scope="row">Disa/);
   expect(html).toContain('aria-label="Juara"'); expect(html).toContain('is-human');
-  expect(html).toContain('Σ 0 · kit-kit ✓'); expect(html).toContain('Nunggu host mulai lagi');
+  expect(html).not.toContain('Σ 0 · kit-kit ✓'); expect(html).toContain('Nunggu host mulai lagi');
   expect(html).toContain('+288'); expect(html).toContain('+96'); expect(html).toContain('−192');
   expect(html).toContain('Keluar room'); expect(html).toContain('Lihat meja'); expect(html).toContain('Lihat hasil game terakhir');
   const last = renderToStaticMarkup(createElement(HandResult, { ...f, onClose: noop, onLeave: noop, onStandings: noop }));

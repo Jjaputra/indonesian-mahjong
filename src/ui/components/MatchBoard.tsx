@@ -48,9 +48,9 @@ export function TableInfo({ roundWind, kimEnabled, kimFace, kimIndicator, minHuT
 }
 
 /** Σ koin over all players; every game is kit-kit, so the match total stays 0. `live` adds this hand's Kong koin. */
-function KoinSum({ match, live }: { match: MatchState; live?: Record<Seat, number> }) {
+function KoinSum({ match, live, columns = 5 }: { columns?: number; match: MatchState; live?: Record<Seat, number> }) {
   const sum = standings(match).reduce((total, row) => total + row.koin + (live?.[row.seat] ?? 0), 0);
-  return <>Σ {signedKoin(sum)}{sum === 0 ? ' · kit-kit ✓' : ' · tidak seimbang'}</>;
+  return sum === 0 ? null : <tfoot><tr><td colSpan={columns} className="koin-sum">Σ {signedKoin(sum)} · tidak seimbang</td></tr></tfoot>;
 }
 
 /**
@@ -80,7 +80,7 @@ export function MatchScoreboard({ match, hand, prevailingWind, dealer, human = '
             </tr>
           ); })}
         </tbody>
-        <tfoot><tr><td colSpan={5} className="koin-sum"><KoinSum match={match} live={live} /></td></tr></tfoot>
+        <KoinSum match={match} live={live} />
       </table>
     </div>
   );
@@ -122,7 +122,7 @@ export function StandingsTable({ match, gained, highlight, dealer, dealerLabel =
           </tr>
         ); })}
       </tbody>
-      <tfoot><tr><td colSpan={gained ? 6 : 5} className="koin-sum"><KoinSum match={match} /></td></tr></tfoot>
+      <KoinSum match={match} columns={gained ? 6 : 5} />
     </table>
   );
 }
@@ -172,7 +172,7 @@ export function MatchStandingsModal({ match, onPlayAgain, onMenu, names = PLAYER
     >
       <MatchMinimumNote match={match} />
       {match.endedBy === 'time' && <p>Match berakhir karena batas waktu 90 menit. Game terakhir udah diselesaikan.</p>}
-      <p>{champion ? `Pemenang meja: ${names[champion.seat]} dengan ${signedKoin(champion.koin)} koin · ${champion.hu} Hu.` : 'Nggak ada pemenang tunggal.'}</p>
+      <p className={champion ? 'table-champion' : undefined}>{champion ? `Pemenang meja: ${names[champion.seat]} dengan ${signedKoin(champion.koin)} koin · ${champion.hu} Hu.` : 'Nggak ada pemenang tunggal.'}</p>
       <StandingsTable match={match} names={names} premium={premium} human={human} highlight={champion?.seat ?? null} dealer={champion?.seat} dealerLabel="Juara" showReached />
       {onLastHand && <button type="button" className="btn" onClick={onLastHand}>Lihat hasil game terakhir</button>}
       <ol className="match-history" aria-label="Riwayat game">

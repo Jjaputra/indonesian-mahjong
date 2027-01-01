@@ -1,14 +1,14 @@
-import { ReferralShare } from './ReferralShare';
+import { AccountPanel } from './AccountPanel';
 import { UsernamePicker } from './UsernamePicker';
-import { PremiumBadge } from './GameTable';
-import { AllowanceReset } from './AllowanceReset';
-import { useConfig } from '../../net/config';
-import { openAuth, refreshAccount, renderGoogle, signOut, useAccount, facebookLogin, onlineLoginRequired, setNewsOptIn, leaveCurrentRoom, authStore } from '../../net/auth';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Modal } from './Modal';
+import { openAuth, refreshAccount, useAccount, onlineLoginRequired, leaveCurrentRoom, authStore } from '../../net/auth';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { ConnectionStatus } from '../../net/connection';
+import { canResolveSignIn, inviteGate, joinRefusal, refusalFollowsBackoff, rejoinSignIn, REFUSAL_RETRY_MS, ROOM_NOT_FOUND, type Refusal } from '../join-flow';
 import { createRoom, RemoteTable } from '../../net/remote-table';
 import type { RoomConfig } from '../../net/protocol';
 import { forgetRoom, inviteLink, loadLastRoom, loadPlayerName, loadRoom } from '../../net/room-store';
-import { PublicTables } from './PublicTables';
+import { PublicTables, Skeleton } from './PublicTables';
 import { OnlineMenu, type OnlineStep } from './OnlineMenu';
 import { RemoteTableView } from './RemoteTableView';
 import '../online.css';
@@ -33,54 +33,25 @@ interface Join { code: string; name: string; token?: string; config?: RoomConfig
 
 const emptyStore = () => () => {};
 
-function Avatar({ name, picture }: { name: string; picture: string | null }) {
-  const [broken, setBroken] = useState(false);
-  return <span className="mp-avatar" aria-hidden="true">
-    {picture && !broken ? <img src={picture} alt="" width={26} height={26} referrerPolicy="no-referrer" onError={() => setBroken(true)} /> : (Array.from(name.trim())[0] ?? '?').toUpperCase()}
-  </span>;
-}
-
 const LOGIN_TO_CREATE = 'Masuk pakai Google dulu, baru buat room.';
+const signInNote = (code: string) => `Masuk pakai Google buat gabung ke room ${code}`;
 
-export function AccountPanel({ onError, onClear, error }: { onError: (message: string) => void; onClear?: () => void; error?: string | null }) {
-  const account = useAccount();
-  const config = useConfig();
-  const button = useRef<HTMLDivElement>(null);
-  // A new attempt (login, Keluar) wipes the last error; so does a successful login.
-  const attempt = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { onClear?.(); run(...args); };
-  useEffect(() => { if (account) onClear?.(); }, [account?.id]);
-  // A click inside the GIS iframe never reaches the page; the window blur with the iframe focused is the only hint.
-  useEffect(() => {
-    if (account) return;
-    const blur = () => { if (button.current?.contains(document.activeElement)) onClear?.(); };
-    window.addEventListener('blur', blur);
-    return () => window.removeEventListener('blur', blur);
-  }, [account, onClear]);
-  useEffect(() => {
-    if (!account) return;
-    const timer = setInterval(() => { void refreshAccount().catch(() => {}); }, 60000);
-    return () => clearInterval(timer);
-  }, [account?.id]);
-  useEffect(() => {
-    if (!account && button.current) void renderGoogle(button.current, onError).catch(error => onError(error.message));
-  }, [account, onError]);
-  return <div className={`mp-account ${account ? 'is-in' : 'is-out'}`} role="group" aria-label="Akun pemain">
-    {account ? <>
-      <span className="mp-account-who"><Avatar name={account.username ?? 'Pemain'} picture={account.picture} /><span className="mp-account-name" title={account.username ?? undefined}>{account.username ?? 'Pilih nama'}</span>{account.premium && <PremiumBadge />}</span>
-      <span className="mp-account-allowance"><span className="mp-pill">{account.premium ? 'Jatah host: tanpa batas' : `Jatah host hari ini: sisa ${Math.max(0, (account.remainingMatches ?? 0) - (account.bonusMatches ?? 0))}${account.bonusMatches ? ` +${account.bonusMatches} tabungan` : ''}`}</span>
-      <AllowanceReset remaining={account.remainingMatches ?? Infinity} /><ReferralShare onError={onError} /></span>
-      <p className="mp-referral-note">{account.premium ? 'Ajak temen: bagikan link kamu biar mereka ikut main.' : 'Ajak temen: tiap temen baru yang login lewat link kamu = +3 match (maks. 10 temen).'}</p>
-      <label className="mp-account-optin"><input type="checkbox" checked={account.newsOptIn === true} onChange={e => { void setNewsOptIn(e.target.checked).catch(error => onError(error.message)); }} /> Kabari lewat email soal Premium dan update maciokYU!</label>
-      <span className="mp-account-actions">
-        <button type="button" className="mp-link" onClick={attempt(() => { void signOut().catch(error => onError(error.message)); })}>Keluar</button>
-      </span>
-    </> : <>
-      <p className="mp-account-note">Masuk pakai Google dulu buat main.</p>
-      <div className="mp-google" ref={button} />
-      {config.facebookEnabled && <button type="button" className="btn" onClick={attempt(() => { void facebookLogin().catch(error => onError(error.message)); })}>Masuk pakai Facebook</button>}
-    </>}
-    {error && <p className="mp-account-error" role="alert">{error}</p>}
-  </div>;
+export { AccountPanel };
+
+/** Waiting for `welcome`: a skeleton while it can still work, the server's reason once it says no. */
+export function ConnectingCard({ code, status, refusal, onLeave }: { code: string; status: ConnectionStatus; refusal: Refusal | null; onLeave: () => void }) {
+  const waiting = !refusal || refusal.kind === 'retry';
+  return (
+    <main className="main-menu">
+      <section className="menu-card mp-card" role="status">
+        <p className="menu-eyebrow">Room {code}</p>
+        <h2>{!waiting ? 'Nggak bisa gabung' : refusal || status === 'reconnecting' ? 'Menyambung ulang…' : 'Menyambung…'}</h2>
+        {refusal && <p className="mp-error" role="alert">{refusal.message}</p>}
+        {waiting && <Skeleton rows={4} />}
+        <div className="menu-choices"><button type="button" className="btn menu-choice" onClick={onLeave}><strong>{refusal ? 'Ke menu' : 'Batal'}</strong></button></div>
+      </section>
+    </main>
+  );
 }
 
 export function SeatRolls({ table }: { table: RemoteTable }) {
@@ -102,7 +73,7 @@ export function SeatRolls({ table }: { table: RemoteTable }) {
   </section></main>;
 }
 
-function RoomScreen({ table, optionsOpen, onOptionsOpenChange, onLeave, toast }: { table: RemoteTable; optionsOpen: boolean; onOptionsOpenChange: (open: boolean) => void; onLeave: () => void; toast: (text: string) => void }) {
+function RoomScreen({ table, optionsOpen, onOptionsOpenChange, onLeave, toast, accountRow }: { table: RemoteTable; optionsOpen: boolean; onOptionsOpenChange: (open: boolean) => void; onLeave: () => void; toast: (text: string) => void; accountRow: ReactNode }) {
   const state = useSyncExternalStore(table.subscribe, table.getState, table.getState);
   const account = useAccount();
   const accountId = account?.id ?? null;
@@ -116,7 +87,23 @@ function RoomScreen({ table, optionsOpen, onOptionsOpenChange, onLeave, toast }:
     document.addEventListener('visibilitychange', visible);
     return () => document.removeEventListener('visibilitychange', visible);
   }, [table]);
-  useEffect(() => { if (state.error) toast(state.error.message); }, [state.error, toast]);
+  // Before `welcome` the card shows the reason; afterwards it is a toast.
+  // A stopped login_required leaves this screen for the sign-in step, so it is not also a toast.
+  useEffect(() => { if (state.error && state.joined && state.error.code !== 'login_required') toast(state.error.message); }, [state.error, toast]);
+  const seenJoined = useRef(0);
+  if (state.joined && state.error) seenJoined.current = state.error.id;
+  const refusal = joinRefusal(state.joined, state.error, seenJoined.current);
+  useEffect(() => {
+    if (refusal?.kind === 'stop') table.disconnect();
+    // Close 1013 already scheduled Connection's backoff. connect() would cancel it and open at once.
+    if (refusal?.kind !== 'retry' || refusalFollowsBackoff(state.error?.code, state.status)) return;
+    const code = state.error?.code;
+    const timer = setTimeout(() => {
+      if (refusalFollowsBackoff(code, table.getState().status)) return;
+      table.connect();
+    }, REFUSAL_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [refusal?.kind, state.error?.id, state.error?.code, state.status, state.joined, table]);
   // Once in, the address bar keeps only the clean invite link, so a reload or a shared tab URL rejoins this room.
   useEffect(() => {
     if (state.joined) try { window.history.replaceState(null, '', inviteLink(table.code, window.location)); } catch { /* sandboxed frame */ }
@@ -134,22 +121,12 @@ function RoomScreen({ table, optionsOpen, onOptionsOpenChange, onLeave, toast }:
       </main>
     );
   }
-  if (!state.joined || !state.room) {
-    return (
-      <main className="main-menu">
-        <section className="menu-card mp-card" role="status">
-          <p className="menu-eyebrow">Room {table.code}</p>
-          <h2>{state.status === 'reconnecting' ? 'Menyambung ulang…' : 'Menyambung…'}</h2>
-          <div className="menu-choices"><button type="button" className="btn menu-choice" onClick={onLeave}><strong>Batal</strong></button></div>
-        </section>
-      </main>
-    );
-  }
+  if (!state.joined || !state.room) return <ConnectingCard code={table.code} status={state.status} refusal={refusal} onLeave={onLeave} />;
   return (
     <>
       {state.room.phase === 'seating' && state.room.seatDice ? <SeatRolls table={table} /> : state.view && state.room.phase !== 'lobby'
         ? <RemoteTableView table={table} state={state} optionsOpen={optionsOpen} onOptionsOpenChange={onOptionsOpenChange} onLeave={onLeave} />
-        : <RoomLobby connection={state} room={state.room} seat={state.seat} isHost={table.isHost} dailyLimitStorage={table.dailyLimitStorage} onSit={seat => table.sit(seat)} onKick={name => table.kick(name)} onStand={() => table.stand()} onStart={() => table.start()} onConfig={config => table.setConfig(config)} onLeave={onLeave} onToast={toast} />}
+        : <RoomLobby connection={state} room={state.room} seat={state.seat} isHost={table.isHost} dailyLimitStorage={table.dailyLimitStorage} onSit={seat => table.sit(seat)} onKick={name => table.kick(name)} onStand={() => table.stand()} onStart={() => table.start()} onConfig={config => table.setConfig(config)} onLeave={onLeave} onToast={toast} accountRow={accountRow} />}
     </>
   );
 }
@@ -174,6 +151,8 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
   const [toastText, setToastText] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lastRoom, setLastRoom] = useState(() => loadLastRoom());
+  /** Keeps a mistyped code in the field after the server says the room doesn't exist. */
+  const triedCode = useRef('');
 
   const toast = useCallback((text: string) => {
     setToastText(text);
@@ -188,6 +167,7 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
     if ((!current && onlineLoginRequired()) || (current && !current.username && !continuing)) { setPendingJoin(j); return; }
     if (!j.switchRoom && current?.currentRoom && current.currentRoom.code !== j.code) { setSwitchJoin(j); return; }
     setError(null);
+    triedCode.current = j.code;
     const next = new RemoteTable({ server, code: j.code, name: current?.username ?? j.name, token: j.token, initialConfig: j.config, switchRoom: j.switchRoom });
     next.connect();
     setTable(next);
@@ -195,10 +175,13 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
 
   // Explicit leave releases the account's seat.
   const leave = useCallback(() => {
-    const seated = table?.getState().joined && table.getState().seat && !table.getState().ended;
-    if (table?.getState().ended !== 'replaced') {
+    const snap = table?.getState();
+    const seated = snap?.joined && snap.seat && !snap.ended;
+    // A refusal that passes on its own (the backoff, or a later hello) keeps the stored seat.
+    const keepToken = !!snap && joinRefusal(snap.joined, snap.error)?.kind === 'retry';
+    if (snap?.ended !== 'replaced') {
       table?.leave();
-      if (account && table) forgetRoom(table.code);
+      if (account && table && !keepToken) forgetRoom(table.code);
     }
     if (account && seated && table) void leaveCurrentRoom(table.code).catch(() => {});
     setTable(null);
@@ -232,7 +215,7 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
     forgetRoom(table.code);
     setTable(null);
     setLastRoom(loadLastRoom());
-    setError('Room nggak ketemu. Cek lagi kodenya atau minta link baru.');
+    setError(ROOM_NOT_FOUND);
   }, [ended, table]);
 
   const state = useSyncExternalStore(table?.subscribe ?? emptyStore, () => table?.getState() ?? null, () => null);
@@ -242,12 +225,27 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
       void refreshAccount().then(() => setSwitchJoin({ code: table.code, name: table.playerName })).catch(() => setError(state.error!.message));
     }
     if ((state?.error?.code === 'login_required' || state?.error?.code === 'username_required') && !state.joined && table) {
-      setPendingJoin({ code: table.code, name: table.playerName });
-      table.disconnect(); setTable(null); autoJoined.current = false;
-      void refreshAccount().catch(() => {});
+      const retry = { code: table.code, name: table.playerName };
+      // Only go back to the form when the player can fix it there; otherwise the card keeps the server's reason.
+      void refreshAccount().catch(() => {}).then(() => {
+        if (!canResolveSignIn(authStore.get(), onlineLoginRequired())) return;
+        setPendingJoin(retry);
+        table.disconnect(); setTable(null); autoJoined.current = false;
+      });
     }
   }, [state?.error, state?.joined, table]);
-  const onTable = !!state?.view && state.room?.phase !== 'lobby' && state.ended === null;
+  // Login while this room is on screen: connect() restarts the stopped socket and says hello with the saved token.
+  const accountId = account?.id ?? null;
+  const accountWas = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const previous = accountWas.current;
+    accountWas.current = accountId;
+    if (previous === undefined || previous === accountId || !accountId || !table) return;
+    const snap = table.getState();
+    if (snap.joined && !snap.ended && snap.status === 'stopped' && snap.error?.code === 'login_required') table.connect();
+  }, [accountId, table]);
+  const rejoin = rejoinSignIn(state);
+  const onTable = !rejoin && !!state?.view && state.room?.phase !== 'lobby' && state.ended === null;
   useEffect(() => { onTableChange(onTable); }, [onTable, onTableChange]);
   useEffect(() => () => onTableChange(false), [onTableChange]);
 
@@ -280,17 +278,28 @@ export function OnlineScreen({ server, inviteCode, resume, initialStep, onTableC
 
   if (authReady && account && !account.username && !table) return <UsernamePicker />;
 
+  const showPublic = step === 'public' && !inviteCode && !rejoin;
+  const roomCode = inviteCode ?? pendingJoin?.code ?? (rejoin ? table?.code ?? null : null);
+  const gate = showPublic ? null : inviteGate({ code: roomCode, account, loginRequired: onlineLoginRequired(), authReady });
+  const signIn = gate === 'sign-in' || rejoin;
+  // The server's sentence says why: an expired login, or a seat that belongs to another account.
+  const rejoinReason = rejoin ? state!.error!.message : null;
+  const note = rejoinReason ? (account ? undefined : rejoinReason) : signIn && roomCode ? signInNote(roomCode) : undefined;
+  const panel = (note?: string) => <AccountPanel compact note={note} onError={setAuthError} onClear={clearAuthError} error={authError} />;
+
   return (
     <>
-      {switchJoin && account?.currentRoom && <div className="overlay overlay-dialog"><section className="panel panel-dialog mp-confirm" role="dialog" aria-modal="true" aria-label="Kursi masih aktif"><div className="panel-body"><p><strong>Kamu masih duduk di room {account.currentRoom.code}.</strong></p><p>Kalau kamu dapet kursi di {switchJoin.code}, kursi kamu di {account.currentRoom.code} dilepas. Kalau cuma nonton, kursi lama tetap aman.</p></div><footer className="panel-footer"><button type="button" className="btn" autoFocus onClick={() => { setSwitchJoin(null); join({ code: account.currentRoom!.code, name: account.username ?? 'Pemain' }); }}>Lanjut {account.currentRoom.code}</button><button type="button" className="btn btn-primary" onClick={() => { const next = switchJoin; setSwitchJoin(null); join({ ...next, switchRoom: true }); }}>Gabung {switchJoin.code}</button></footer></section></div>}
-      {pendingCreate && <div className="overlay overlay-dialog"><section className="panel panel-dialog mp-confirm" role="dialog" aria-modal="true" aria-label="Room masih aktif"><div className="panel-body"><p><strong>Kamu masih punya room {resumeRoom?.code}.</strong></p><p>Buat room baru bakal ngelepas kursi kamu di room itu.</p></div><footer className="panel-footer"><button type="button" className="btn" autoFocus onClick={() => { setPendingCreate(null); if (resumeRoom) join(resumeRoom); }}>Lanjut</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => { void create(pendingCreate.config, pendingCreate.name, true); }}>Buat room baru</button></footer></section></div>}
-      {table && (state?.room?.phase === 'lobby' || state?.room?.phase === 'finished') && <div className="mp-account-standalone"><AccountPanel onError={setAuthError} onClear={clearAuthError} error={authError} /></div>}
-      {table && error && <p className="mp-error" role="alert">{error}</p>}
-      {table
-        ? <RoomScreen table={table} optionsOpen={optionsOpen} onOptionsOpenChange={onOptionsOpenChange} onLeave={leave} toast={toast} />
-        : step === 'public' && !inviteCode ? <PublicTables server={server} onBack={onExit} onCreate={() => { setCreatePublic(true); setStep('create'); }} onJoin={code => join({ code, name: account?.username ?? (onlineLoginRequired() ? '' : loadPlayerName() || 'Pemain'), token: loadRoom(code)?.token })} account={<>{pendingJoin && <p>Masuk pakai Google dulu buat gabung ke room {pendingJoin.code}</p>}<AccountPanel onError={setAuthError} onClear={clearAuthError} error={authError} /></>} />
-        : <OnlineMenu username={account ? account.username ?? null : undefined} inviteCode={inviteCode} initialStep={step} initialPublic={createPublic} busy={busy} error={error}
-            account={<>{!account && (inviteCode || pendingJoin) && <p>Masuk pakai Google dulu buat gabung ke room {inviteCode ?? pendingJoin?.code}</p>}<AccountPanel onError={setAuthError} onClear={clearAuthError} error={authError} /></>}
+      {switchJoin && account?.currentRoom && <Modal title="Kursi masih aktif" onClose={() => setSwitchJoin(null)} footer={<><button type="button" className="btn" onClick={() => { setSwitchJoin(null); join({ code: account.currentRoom!.code, name: account.username ?? 'Pemain' }); }}>Lanjut {account.currentRoom.code}</button><button type="button" className="btn btn-primary" onClick={() => { const next = switchJoin; setSwitchJoin(null); join({ ...next, switchRoom: true }); }}>Gabung {switchJoin.code}</button></>}><div className="mp-confirm"><p><strong>Kamu masih duduk di room {account.currentRoom.code}.</strong></p><p>Kalau kamu dapet kursi di {switchJoin.code}, kursi kamu di {account.currentRoom.code} dilepas. Kalau cuma nonton, kursi lama tetap aman.</p></div></Modal>}
+      {pendingCreate && <Modal title="Room masih aktif" onClose={() => setPendingCreate(null)} footer={<><button type="button" className="btn" onClick={() => { setPendingCreate(null); if (resumeRoom) join(resumeRoom); }}>Lanjut</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => { void create(pendingCreate.config, pendingCreate.name, true); }}>Buat room baru</button></>}><div className="mp-confirm"><p><strong>Kamu masih punya room {resumeRoom?.code}.</strong></p><p>Buat room baru bakal ngelepas kursi kamu di room itu.</p></div></Modal>}
+      {table && !rejoin && state?.view && state.room?.phase === 'finished' && <div className="mp-account-standalone"><AccountPanel onError={setAuthError} onClear={clearAuthError} error={authError} /></div>}
+      {table && !rejoin && error && <p className="mp-error" role="alert">{error}</p>}
+      {table && !rejoin
+        ? <RoomScreen table={table} optionsOpen={optionsOpen} onOptionsOpenChange={onOptionsOpenChange} onLeave={leave} toast={toast} accountRow={panel()} />
+        : showPublic ? <PublicTables server={server} onBack={onExit} onCreate={() => { setCreatePublic(true); setStep('create'); }} onJoin={code => join({ code, name: account?.username ?? (onlineLoginRequired() ? '' : loadPlayerName() || 'Pemain'), token: loadRoom(code)?.token })} account={<>{error && <p className="mp-error" role="alert">{error}</p>}{panel(pendingJoin ? signInNote(pendingJoin.code) : undefined)}</>} />
+        : gate === 'checking' ? <ConnectingCard code={roomCode!} status="connecting" refusal={null} onLeave={leave} />
+        : <OnlineMenu username={account ? account.username ?? null : undefined} inviteCode={rejoin ? null : inviteCode} initialCode={triedCode.current} initialStep={step} initialPublic={createPublic} busy={busy} error={account && rejoinReason ? rejoinReason : error}
+            signIn={signIn} wrongCode={error === ROOM_NOT_FOUND && !rejoin}
+            account={panel(note)}
             onCreate={create} onJoin={(code, name) => join({ code, name, token: loadRoom(code)?.token })}
             onBack={onExit} />}
       {toastText && <div className="mp-toast-wrap"><p className="mp-toast" role="status">{toastText}</p></div>}

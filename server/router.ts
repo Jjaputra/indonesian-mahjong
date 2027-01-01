@@ -1,12 +1,9 @@
 import { adminRoute } from './admin';
+import { askRoom, type RoomNamespace } from './reserve-seat';
 import { readSettings, resetAt } from './settings';
 import { authRoute, resolveUser, sessionToken, tokenHash, type AuthEnv } from './auth';
 import { isRoomCode, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '../src/net/protocol';
 
-interface RoomNamespace {
-  idFromName(name: string): unknown;
-  get(id: unknown): { fetch(request: Request): Promise<Response> };
-}
 export interface Env extends AuthEnv {
   ROOM_RECONNECT_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   ROOM_ACCESS_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
@@ -56,12 +53,13 @@ export default {
       return Response.json({ rooms: (rows?.results ?? []).map(r => ({ code: r.code, hostName: r.host_name, hostPremium: !!r.host_premium, humans: r.humans, config: JSON.parse(r.config), updatedAt: r.updated_at })) }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
     }
     const currentRoom = async (userId: string) => {
-      const row = await env.DB?.prepare('SELECT code FROM account_rooms WHERE user_id=?').bind(userId).first<{ code: string }>();
+      const row = await env.DB?.prepare('SELECT code,last_activity AS at FROM account_rooms WHERE user_id=?').bind(userId).first<{ code: string; at: number }>();
       if (!row) return null;
-      const response = await env.ROOMS.get(env.ROOMS.idFromName(row.code)).fetch(new Request('https://room/account', { headers: { 'X-User-Id': userId } }));
-      if (!response.ok) throw new Error('Room verification failed');
-      const room = await response.json() as { code: string; phase: string } | null;
-      if (!room) await env.DB!.prepare('DELETE FROM account_rooms WHERE user_id=? AND code=?').bind(userId, row.code).run();
+      const room = await askRoom(env.ROOMS, row.code, userId);
+      // A broken room must not take the account page down with it. Keep the row; a join elsewhere takes it over.
+      if (room === undefined) return null;
+      // Unchanged since we read it: a join that reused the row meanwhile has moved last_activity.
+      if (!room) await env.DB!.prepare('DELETE FROM account_rooms WHERE user_id=? AND code=? AND last_activity=?').bind(userId, row.code, row.at).run();
       return room;
     };
     if (request.method === 'DELETE' && url.pathname === '/me/room') {
@@ -99,8 +97,14 @@ export default {
         const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(`https://room/create/${code}`, { method: 'POST', headers: user ? { 'X-User-Id': user.id } : {} }));
         if (result.ok) {
           if (live) {
+            const held = await env.DB!.prepare('SELECT last_activity AS at FROM account_rooms WHERE user_id=? AND code=?').bind(user!.id, live.code).first<{ at: number }>();
             const leave = await env.ROOMS.get(env.ROOMS.idFromName(live.code)).fetch(new Request('https://room/account', { method: 'DELETE', headers: { 'X-User-Id': user!.id } }));
             if (!leave.ok) throw new Error('Room leave failed');
+            // The new room couldn't index its creator while the old one held the account. Move the seat over,
+            // unless another device sat down in the old room again since: that row has a newer last_activity.
+            try {
+              await env.DB!.prepare('INSERT INTO account_rooms (user_id,code,seat,last_activity) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,seat=excluded.seat,last_activity=excluded.last_activity WHERE account_rooms.code=? AND account_rooms.last_activity=?').bind(user!.id, code, 'dong', Date.now(), live.code, held?.at ?? -1).run();
+            } catch (error) { console.warn('Seat index move failed', error); }
           }
           return Response.json({ code }, { status: 201, headers: cors });
         }

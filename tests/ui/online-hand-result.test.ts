@@ -33,7 +33,7 @@ describe('online hand result', () => {
   it('labels winds from the dealer, not the chair', () => {
     // Dealer on chair nan: nan is Timur and chair dong ends up Utara.
     const html = render(fixture({ dealer: 'nan' }));
-    expect(html).toContain('A Liong · Utara · 6 Tay');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('A Liong Utara · 6 Tay');
     expect(html).toContain('Disa</span><span class="rs-wind">Timur</span>');
   });
 
@@ -42,7 +42,7 @@ describe('online hand result', () => {
     console.log(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
     expect(html).toContain('hu-banner'); expect(html).toContain('>HU<');
     expect(html).toContain('Ce Mo · tarik sendiri');
-    expect(html).toContain('A Liong · Timur · 6 Tay · +57 koin');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('A Liong Timur · 6 Tay · +57 koin');
     expect(html).toContain('Tile Bunga 2');
     expect(html).toContain('Total Tay');
     expect(html).toContain('is-winner'); expect(html).toContain('is-plus'); expect(html).toContain('is-minus');

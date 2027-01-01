@@ -295,6 +295,8 @@ interface HumanAreaProps {
   actions: HumanActions;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  tools?: ReactNode;
+  hint?: ReactNode;
   /** Coach line shown just above the hand (see PracticeCoach) */
   coach?: ReactNode;
   /** Action pills (see ActionHud): they float just above this seat, on the felt's near edge */
@@ -304,7 +306,7 @@ interface HumanAreaProps {
   facedown?: boolean;
 }
 
-export function HumanArea({ controller, actions, selectedId, onSelect, coach, hud, names = PLAYER_NAME, facedown }: HumanAreaProps) {
+export function HumanArea({ controller, actions, selectedId, onSelect, tools, hint, coach, hud, names = PLAYER_NAME, facedown }: HumanAreaProps) {
   const s = controller.getState();
   const seat = controller.humanSeat;
   const p = s.players[seat];
@@ -428,13 +430,17 @@ export function HumanArea({ controller, actions, selectedId, onSelect, coach, hu
     );
   };
 
+  // Three or more sets need the hint's width, or they push into the neighbours and shrink the pool.
+  const crowded = p.melds.length > 2;
+  const playerName = <strong className="player-with-premium"><span className="player-name">{names[seat]}</span>{premiumOf(controller, seat) && <PremiumBadge />}</strong>;
   return (
     <section className={`human-area${active ? ' is-active' : ''}`} data-seat-panel={seat} aria-label="Tangan kamu">
       {hud}
       {coach && <div className="coach-slot">{coach}</div>}
       <SeatSets seat={seat} controller={controller} size="md" head={
-        <div className="seat-head">
-          <strong className="player-with-premium"><span className="player-name">{names[seat]}</span>{premiumOf(controller, seat) && <PremiumBadge />}</strong>
+        <div className={`seat-head${crowded ? ' is-crowded' : ''}`}>
+          {tools}
+          {hint && !crowded && !facedown ? <span className="hint-slot">{hint}</span> : playerName}
           <WindBadges seat={seat} controller={controller} />
           {!facedown && (
             <button type="button" className={`arrange-toggle${auto ? ' is-on' : ''}`} aria-pressed={auto} onClick={toggleAuto} title="Tile diurutkan otomatis; matikan buat geser tile manual">
@@ -546,7 +552,7 @@ export function ActionHud({
   return (
     <div className="action-hud" role="toolbar" aria-label="Aksi">
       {cue && <p className="your-turn-cue" role="status">Giliran kamu</p>}
-      {claim && (
+      {claim && !controller.getState().discardPending && (
         <div className="claim-banner">
           {claim.isPromotedKong ? 'Chiong Kong?' : 'Klaim buangan'} {names[claim.discarder]}: <TileView tile={claim.tile} size="sm" />
         </div>

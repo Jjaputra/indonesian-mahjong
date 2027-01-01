@@ -31,6 +31,7 @@ vi.mock('react', async (original) => ({
     if (!h.refs.has(i)) h.refs.set(i, { current: initial });
     return h.refs.get(i)!;
   },
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useMemo: (fn: () => unknown) => fn(),
   useCallback: (fn: unknown) => fn,
   useEffect: (fn: () => unknown, deps?: unknown[]) => {

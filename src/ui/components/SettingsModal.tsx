@@ -1,3 +1,4 @@
+import { enableHints, hintsEnabled, useHints } from '../table-hints';
 import { useRef, useState } from 'react';
 import { RotateCcw, Save } from 'lucide-react';
 import {
@@ -11,6 +12,7 @@ import { signOut, useAccount } from '../../net/auth';
 import { ContactLine } from './ContactLine';
 import { Modal } from './Modal';
 import '../qol.css';
+import '../table-guide.css';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -54,6 +56,8 @@ export function SettingsModal({ settings, onSave, onClose, onAudioChange }: Sett
     musicVolume: settings.musicVolume, masterVolume: settings.masterVolume, effectsVolume: settings.effectsVolume,
   }));
   const lastSample = useRef(-Infinity);
+  const hints = useHints();
+  const [hintChoice, setHintChoice] = useState<boolean>();
   const [draft, setDraft] = useState<GameSettings>({ ...settings });
   const pwa = usePwaInstall();
   const set = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => setDraft((d) => ({ ...d, [key]: value }));
@@ -73,18 +77,19 @@ export function SettingsModal({ settings, onSave, onClose, onAudioChange }: Sett
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn" onClick={() => { setDraft({ ...settings, ...initialAudio }); onAudioChange?.(initialAudio); }}>
+          <button type="button" className="btn" onClick={() => { setHintChoice(undefined); setDraft({ ...settings, ...initialAudio }); onAudioChange?.(initialAudio); }}>
             <RotateCcw size={14} /> Batalkan perubahan
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => onSave(draft)}>
+          <button type="button" className="btn btn-primary" onClick={() => { if (hintChoice !== undefined) enableHints(hintChoice); onSave(draft); }}>
             <Save size={14} /> Simpan
           </button>
         </>
       }
     >
       <div className="settings">
-        <section>
-          <h3>Cara main</h3>
+        <section className="table-preferences">
+          <h3>Tampilan meja</h3>
+          <Toggle label="Petunjuk giliran dan klaim" checked={hintChoice ?? hintsEnabled(hints)} onChange={setHintChoice} />
           <Toggle label="Layar tetap nyala saat main" checked={draft.keepScreenOn} onChange={v => set('keepScreenOn', v)} />
         </section>
         <section className="install-app">

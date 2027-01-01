@@ -8,7 +8,7 @@ import { openAuth } from '../net/auth';
 import { RemoteTableView } from './components/RemoteTableView';
 import { RoomLobby } from './components/RoomLobby';
 import { UsernamePicker } from './components/UsernamePicker';
-import { AccountPanel } from './components/OnlineScreen';
+import { AccountPanel, ConnectingCard } from './components/OnlineScreen';
 import { PublicTables } from './components/PublicTables';
 import { OnlineMenu } from './components/OnlineMenu';
 import { MainMenu } from './components/MainMenu';
@@ -21,9 +21,10 @@ import { AdminPage } from './components/AdminPage';
 import { CHAT_OPEN_KEY } from './components/ChatPanel';
 import { recordHand } from './match';
 import { kongPayment } from '../core/round-score';
+import { ROOM_NOT_FOUND } from './join-flow';
 import { KongToast } from './components/CallToast';
 
-export const ONLINE_AUDIT_STATES = ['early', 'mid', 'late', 'melds-0', 'melds-2', 'melds-4', 'flowers', 'spectator', 'pung', 'claims', 'kong', 'warning', 'turn', 'hu', 'seri', 'final', ...[0, 50].flatMap(n => ['open', 'closed'].flatMap(c => ['open', 'closed'].map(o => `chat-${n}-${c}-options-${o}`))), 'referral', 'pick-name', 'public-list', 'public-list-empty', 'lobby', 'menu', 'menu-announcement', 'create', 'join', 'settings', 'history', 'premium', 'match-help', 'update', 'admin', 'admin-users', 'admin-settings', 'admin-audit'] as const;
+export const ONLINE_AUDIT_STATES = ['early', 'mid', 'late', 'melds-0', 'melds-2', 'melds-4', 'flowers', 'spectator', 'pung', 'claims', 'kong', 'warning', 'turn', 'hint', 'help', 'tay-open', 'hu', 'seri', 'final', ...[0, 50].flatMap(n => ['open', 'closed'].flatMap(c => ['open', 'closed'].map(o => `chat-${n}-${c}-options-${o}`))), 'referral', 'pick-name', 'public-list', 'public-list-empty', 'lobby', 'menu', 'menu-announcement', 'create', 'join', 'join-signin', 'join-wrong', 'join-connecting', 'join-refused', 'settings', 'history', 'premium', 'match-help', 'update', 'admin', 'admin-users', 'admin-settings', 'admin-audit'] as const;
 const noop = () => {};
 const base = 'http://localhost/__layout_fixture__';
 // Admin-set text can be any length; one unbroken token checks wrapping too.
@@ -39,6 +40,7 @@ export async function prepareOnlineAudit() {
     const account = { id: 'layout-audit', name: 'Private Google Name', username: 'ABCDEFGHIJKL', picture: null, premium: false, remainingMatches: 4, bonusMatches: 2, sharedToday: false, referralCode: 'ABC234', referrals: 1, admin: true, newsOptIn: true };
     let value: unknown = { dailyMatchLimit: 3, loginRequired: true, discardRevealMs: 1000, facebookEnabled: false, announcement: new URLSearchParams(window.location.search).get('state') === 'menu-announcement' ? LONG_ANNOUNCEMENT : '', resetAt: Date.now() + 3 * 3600000 + 55 * 60000, serverNow: Date.now() };
     if (path === '/me') value = account;
+    if (path === '/me' && new URLSearchParams(window.location.search).get('state') === 'join-signin') return new Response(null, { status: 401 });
     if (path.startsWith('/admin/stats')) value = { users: { total: 1234, newToday: 12, new7d: 72, active7d: 301, premium: 24, newsOptIn: 301 }, matches: { today: 45, last7d: 324 }, daily: Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, newUsers: i % 9, matches: i % 12, activeUsers: i + 10 })) };
     if (path.startsWith('/admin/audit')) value = { entries: Array.from({ length: 50 }, (_, i) => ({ at: 1795305600000 + i, by: account, kind: 'setting', key: 'dailyMatchLimit', value: 3 })) };
     if (path.startsWith('/admin/users')) value = { total: 50, page: 1, size: 50, users: Array.from({ length: 50 }, (_, i) => ({ ...account, id: String(i), email: 'long-address@example.com', createdAt: 1795305600000, lastSeenAt: 1795305600000, matchesHosted: 123, matchesToday: 2, currentRoom: 'ABC234' })) };
@@ -72,14 +74,11 @@ export function onlineAuditFixture(mode: string): { state: RemoteState; table: R
   }
   view.deadline = Date.now() + (mode === 'warning' ? 4500 : 14000);
   view.pendingDecisions = [{ seat: 'dong', kind: claim ? 'claim' : 'turn', deadline: view.deadline }];
-  const finished = ['hu', 'seri', 'final'].includes(mode);
+  const finished = ['hu', 'tay-open', 'seri', 'final'].includes(mode);
   if (finished) {
     view.phase = mode === 'seri' ? 'DRAW_SERI' : 'RESOLVED_HU';
-    view.match = recordHand(view.match, mode === 'seri' ? null : 'dong', mode !== 'seri', 16);
-    if (mode === 'final') for (let i = 1; i < 16; i++) view.match = recordHand(view.match, SEAT_ORDER[i % 4]!, true, 8);
     view.matchOver = mode === 'final';
-    view.lastHandResult = view.match.hands.at(-1)!;
-    view.lastHand = { winner: mode === 'seri' ? null : 'dong', winMethod: mode === 'seri' ? 'draw' : 'tsumo', discarder: null, hand: view.hand, melds: [], flowers: parseTileHand('F1 F2 F3 F4'), breakdown: Array.from({ length: 30 }, (_, i) => ({ pattern: `Receipt row ${i + 1} — long audit description`, tay: i % 4 })), payments: view.lastHandResult };
+    let scoring: NonNullable<typeof view.lastHand>['scoring'];
     if (mode !== 'seri') {
       const data = session.serialize();
       Object.assign(data.state, { phase: 'ACTION_DECISION', currentTurn: 'dong', selfDrawSeat: 'dong' });
@@ -87,11 +86,19 @@ export function onlineAuditFixture(mode: string): { state: RemoteState; table: R
       data.state.players.dong.melds = [];
       const winning = TableSession.deserialize(data, () => 1000);
       winning.apply('dong', { type: 'selfHu', version: winning.version });
-      const scoring = winning.viewFor('dong').lastHand?.scoring;
+      scoring = winning.viewFor('dong').lastHand?.scoring;
       if (!scoring) throw new Error('Online audit Hu fixture did not score');
-      scoring.patterns = Array.from({ length: 30 }, (_, i) => ({ id: 1, name: `Receipt row ${i + 1}`, description: 'Long audit receipt description for scrolling and footer checks', tay: i % 4 }));
-      view.lastHand.scoring = scoring;
+      const { totalTay } = scoring;
+      if (mode === 'hu') scoring.patterns = Array.from({ length: 30 }, (_, i) => ({ id: 1, name: `Receipt row ${i + 1}`, description: 'Long audit receipt description for scrolling and footer checks', tay: Math.floor(totalTay / 30) + Number(i < totalTay % 30) }));
     }
+    // Supply win facts so the audit shows a champion and the same Tay total throughout the receipt.
+    const win = { winMethod: 'tsumo' as const };
+    if (view.matchOver) for (let i = 1; i < 16; i++) view.match = recordHand(view.match, SEAT_ORDER[i % 4]!, true, 8, 1000, win);
+    view.match = recordHand(view.match, scoring ? 'dong' : null, !!scoring, scoring?.totalTay ?? 0, 1000, scoring ? win : undefined);
+    view.lastHandResult = view.match.hands.at(-1)!;
+    view.lastHand = { winner: scoring ? 'dong' : null, winMethod: scoring ? 'tsumo' : 'draw', discarder: null, hand: view.hand,
+      melds: [], flowers: parseTileHand('F1 F2 F3 F4'), scoring, payments: view.lastHandResult,
+      breakdown: scoring?.patterns.map(p => ({ id: p.id, pattern: p.name, tay: p.tay })) ?? [] };
   }
   const state: RemoteState = { status: 'open', room: { code: 'ABC234', config: DEFAULT_ROOM_CONFIG, phase: finished ? 'finished' : 'playing', spectators: 12, seats: SEAT_ORDER.map(seat => ({ seat, name: 'ABCDEFGHIJKL', bot: false, connected: true, host: seat === 'dong', premium: seat === 'dong', ready: false })), continueAt: 121000 }, seat: mode === 'spectator' ? null : 'dong', host: true, view, log: [], chat: mode.includes('50') ? Array.from({ length: 50 }, (_, i) => ({ id: i, at: 1000, seat: i % 2 ? 'nan' : null, name: 'ABCDEFGHIJKL', text: 'Pesan panjang untuk mengukur panel chat dan nama pemain. '.repeat(3) })) : [], error: null, handEndedAt: finished ? 1000 : null, ended: null, joined: true };
   const table = { getState: () => state, now: () => 1000, serverNow: () => 1000, deadlineLocal: () => Date.now() + (mode === 'warning' ? 4000 : 14000), subscribeActions: () => noop, subscribe: () => noop, act: () => true, playerName: 'ABCDEFGHIJKL', dailyLimitStorage: undefined, chat: () => true, ready: noop, rematch: noop, replaceBot: noop } as unknown as RemoteTable;
@@ -127,15 +134,19 @@ export function OnlineAuditPreview({ search }: { search: string }) {
     return loadGameHistory(storage);
   });
   const account = h(AccountPanel, { onError: noop });
+  const folded = (note?: string) => h(AccountPanel, { onError: noop, compact: true, note });
   let content;
   if (mode === 'referral') content = h('main', { className: 'main-menu' }, h('section', { className: 'menu-card mp-card' }, account));
   else if (mode === 'pick-name') content = h(UsernamePicker);
   else if (mode.startsWith('admin')) content = h(AdminPage, { server: base, initialTab: mode === 'admin-users' ? 'users' : mode === 'admin-settings' ? 'settings' : mode === 'admin-audit' ? 'audit' : 'stats' });
   else if (mode.startsWith('public-list')) content = h(PublicTables, { server: base, onJoin: noop, onCreate: noop, onBack: noop, initialRooms: Array.from({ length: mode.endsWith('empty') ? 0 : 8 }, (_, i) => ({ code: `ABC23${i}`, hostName: 'ABCDEFGHIJKL', hostPremium: i === 0, humans: 2, config: { ...DEFAULT_ROOM_CONFIG, public: true }, updatedAt: 1000 })) });
-  else if (mode === 'lobby') content = h(Fragment, null, h("div", { className: "mp-account-standalone" }, account), h(RoomLobby, { connection: state, room: { ...state.room!, phase: 'lobby' }, seat: 'dong', isHost: true, onSit: noop, onStand: noop, onStart: noop, onConfig: noop, onLeave: noop, onToast: noop }));
-  else if (mode === 'create' || mode === 'join') content = h(OnlineMenu, { username: 'ABCDEFGHIJKL', initialStep: mode, inviteCode: mode === 'join' ? 'ABC234' : null, busy: false, error: null, account, onCreate: noop, onJoin: noop, onBack: noop });
+  else if (mode === 'lobby') content = h(RoomLobby, { connection: state, room: { ...state.room!, phase: 'lobby' }, seat: 'dong', isHost: true, onSit: noop, onStand: noop, onStart: noop, onConfig: noop, onLeave: noop, onToast: noop, accountRow: folded() });
+  else if (mode === 'create' || mode === 'join') content = h(OnlineMenu, { username: 'ABCDEFGHIJKL', initialStep: mode, inviteCode: mode === 'join' ? 'ABC234' : null, busy: false, error: null, account: folded(), onCreate: noop, onJoin: noop, onBack: noop });
+  else if (mode === 'join-signin') content = h(OnlineMenu, { inviteCode: 'ABC234', signIn: true, busy: false, error: null, account: folded('Masuk pakai Google buat gabung ke room ABC234'), onCreate: noop, onJoin: noop, onBack: noop });
+  else if (mode === 'join-wrong') content = h(OnlineMenu, { username: 'ABCDEFGHIJKL', initialStep: 'join', inviteCode: null, initialCode: 'ZZZZZZ', wrongCode: true, busy: false, error: ROOM_NOT_FOUND, account: folded(), onCreate: noop, onJoin: noop, onBack: noop });
+  else if (mode === 'join-connecting' || mode === 'join-refused') content = h(ConnectingCard, { code: 'ABC234', status: 'connecting', refusal: mode === 'join-refused' ? { kind: 'stop', message: 'Slot penonton penuh atau penonton nggak diizinkan.' } : null, onLeave: noop });
   else if (['menu', 'menu-announcement', 'settings', 'history', 'premium', 'match-help', 'update'].includes(mode)) content = h(Fragment, null, h(MainMenu, { onOnline: noop }), mode === 'update' ? h(UpdateBanner, { onReload: noop, onClose: noop }) : mode === 'match-help' ? h('section', { className: 'menu-card', style: { display: 'contents' } }, h(MatchHelpModal, { onClose: noop })) : mode === 'settings' ? h(SettingsModal, { settings: DEFAULT_SETTINGS, onSave: noop, onClose: noop }) : mode === 'history' ? h(HistoryModal, { history, onDelete: noop, onClear: noop, onClose: noop }) : mode === 'premium' ? h(PremiumModal, { onClose: noop }) : null);
-  else content = h(RemoteTableView, { table, state, optionsOpen, onOptionsOpenChange: setOptionsOpen, onLeave: noop });
+  else content = h(RemoteTableView, { demo: mode, table, state, optionsOpen, onOptionsOpenChange: setOptionsOpen, onLeave: noop });
   return h('div', { 'data-layout-audit': mode, style: { display: 'contents' } }, content,
     mode === 'flowers' ? h(KongToast, { payments: state.view!.liveKong, ms: 3600000 }) : null);
 }

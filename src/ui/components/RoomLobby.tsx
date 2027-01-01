@@ -1,13 +1,14 @@
 import { PremiumBadge } from './GameTable';
 import { deviceLimitFallback, useAccount } from '../../net/auth';
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { connectionIndicator, type ConnectionStatus } from '../../net/connection';
-import { Crown, HelpCircle, LogOut, MessageCircle, Share2 } from 'lucide-react';
+import { Check, Crown, HelpCircle, LogOut, MessageCircle, Share2 } from 'lucide-react';
 import { SEAT_ORDER } from '../../core/tiles';
 import type { Seat } from '../../core/types';
 import type { RoomConfig, RoomInfo } from '../../net/protocol';
 import { buildShareText, inviteLink, whatsAppUrl } from '../../net/room-store';
-import { DIFFICULTY_LABEL, SEAT_LABEL } from '../labels';
+import { SEAT_LABEL } from '../labels';
+import { rulesSummary, startReason } from '../join-flow';
 import { PublicChoice } from './PublicTables';
 import { InviteHelp } from './InviteHelp';
 import { RoomConfigFields } from './RoomConfigFields';
@@ -21,7 +22,8 @@ export function ConnectionIndicator({ status, latencyMs = null, pongLate = false
   return <span className={`online-connection is-${indicator.tone}`} role="status"><span className="online-connection-dot" aria-hidden="true" />{indicator.text}</span>;
 }
 
-const KIM_TEXT = { natural: 'Kim dari tile', dedicated: 'Kim tambahan', off: 'Tanpa Kim' } as const;
+/** How long Bagikan shows its check after a copy. */
+const COPIED_MS = 1200;
 
 /** Why the host can't press Mulai yet, or null when it can start. */
 export function startBlocker(room: RoomInfo): string | null {
@@ -44,21 +46,33 @@ export interface RoomLobbyProps {
   onConfig: (config: RoomConfig) => void;
   onLeave: () => void;
   onToast: (text: string) => void;
+  /** The folded account row at the foot of the card. */
+  accountRow?: ReactNode;
 }
 
-export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, onSit, onKick, onStand, onStart, onConfig, onLeave, onToast }: RoomLobbyProps) {
+export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, onSit, onKick, onStand, onStart, onConfig, onLeave, onToast, accountRow }: RoomLobbyProps) {
   const [help, setHelp] = useState(false);
   const account = useAccount();
   const loginBlocked = !account && !deviceLimitFallback();
   const remaining = useDailyRemaining(dailyLimitStorage);
   const { config } = room;
   const blocker = isHost && seat === null ? 'Duduk dulu buat mulai' : startBlocker(room);
+  const reason = startReason({ blocker, loginBlocked, remaining });
+  const taken = room.seats.filter(s => s.name !== null).length;
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const summary = rulesSummary(config).join(' · ');
   const text = buildShareText(room.code, inviteLink(room.code, window.location));
 
   const share = async () => {
     try {
       if (typeof navigator.share === 'function') { await navigator.share({ text }); return; }
       await navigator.clipboard.writeText(text);
+      setCopied(true);
       onToast('Link undangan disalin');
     } catch (error) {
       if ((error as { name?: string })?.name !== 'AbortError') onToast('Nggak bisa bagikan. Salin kode room-nya sendiri.');
@@ -67,19 +81,18 @@ export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, o
 
   return (
     <main className="main-menu">
-      <section className="menu-card mp-card" aria-label="Lobi room">
+      <section className="menu-card mp-card mp-lobby" aria-label="Lobi room">
         <div className="mp-bar">
           <button type="button" className="mp-link" onClick={onLeave}><LogOut size={16} aria-hidden="true" /> Keluar room</button>
           <button type="button" className="mp-link" onClick={() => setHelp(true)}><HelpCircle size={16} aria-hidden="true" /> Cara undang teman</button>
         </div>
-        {connection && <ConnectionIndicator {...connection} />}
-        <p className="menu-eyebrow">Kode room</p>
-        <p className="mp-code" aria-label={`Kode room ${room.code.split('').join(' ')}`}>{room.code}</p>
-        <div className="mp-share">
-          <button type="button" className="btn btn-gold" onClick={share}><Share2 size={16} aria-hidden="true" /> Bagikan</button>
-          <button type="button" className="btn btn-gold" onClick={() => window.open(whatsAppUrl(text), '_blank', 'noopener,noreferrer')}><MessageCircle size={16} aria-hidden="true" /> WhatsApp</button>
+        <div className="mp-lobby-grid">
+        <div>
+        <div className="mp-seats-head">
+          <h2>Duduk {taken}/4</h2>
+          <span className="match-energy-pips" aria-hidden="true">{SEAT_ORDER.map((id, i) => <span key={id} className={i < taken ? 'is-full' : undefined} />)}</span>
+          {connection && <ConnectionIndicator {...connection} />}
         </div>
-
         <ul className="mp-seats" aria-label="Kursi">
           {SEAT_ORDER.map(id => {
             const info = room.seats.find(s => s.seat === id);
@@ -105,28 +118,20 @@ export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, o
         {room.spectators > 0 && <p className="muted mp-note">{room.spectators} penonton</p>}
 
         {(room.spectatorDetails ?? room.spectatorNames?.map(name => ({ name, premium: false })))?.map(({ name, premium }) => <div className="mp-public-spectator" key={name}><span className="player-with-premium"><span className="player-name">{name}</span>{premium && <PremiumBadge />}</span>{room.phase === 'lobby' && isHost && name !== room.hostName && onKick && <button className="btn" onClick={() => onKick(name)}>Keluarkan</button>}</div>)}
-        <dl className="mp-rules" aria-label="Ringkasan aturan">
-          <div><dt>Gabung</dt><dd>{config.public ? 'Meja publik' : 'Lewat kode/link'}</dd></div>
-          <div><dt>Kim</dt><dd>{KIM_TEXT[config.kimMode]}</dd></div>
-          <div><dt>Min Tay</dt><dd>{config.minHuTay}</dd></div>
-          <div><dt>Waktu giliran</dt><dd>{config.turnSeconds === null ? 'Tanpa batas' : `${config.turnSeconds} dtk`}</dd></div>
-          <div><dt>Match</dt><dd>16 game{config.timeLimitMinutes ? ` · maks ${config.timeLimitMinutes} menit` : ''}</dd></div>
-          <div><dt>Bot</dt><dd>{config.fillWithBots ? `Isi kursi kosong · ${DIFFICULTY_LABEL[config.botLevel]}` : 'Tidak ada'}</dd></div>
-          <div><dt>Penonton</dt><dd>{config.allowSpectators ? 'Boleh' : 'Tidak'}</dd></div>
-        </dl>
+        </div>
 
-        {isHost && (
-          <details className="mp-config">
-            <summary>Ubah aturan</summary>
-            <PublicChoice config={config} onChange={patch => onConfig({ ...config, ...patch })} />
-            <RoomConfigFields config={config} onChange={patch => onConfig({ ...config, ...patch })} />
-          </details>
-        )}
+        <div>
+        <p className="menu-eyebrow">Kode room</p>
+        <p className="mp-code" aria-label={`Kode room ${room.code.split('').join(' ')}`}>{room.code}</p>
+        <div className="mp-share">
+          <button type="button" className="btn btn-gold" onClick={share}>{copied ? <Check className="mp-pop" size={16} aria-hidden="true" /> : <Share2 size={16} aria-hidden="true" />} {copied ? 'Disalin' : 'Bagikan'}</button>
+          <button type="button" className="btn btn-gold" onClick={() => window.open(whatsAppUrl(text), '_blank', 'noopener,noreferrer')}><MessageCircle size={16} aria-hidden="true" /> WhatsApp</button>
+        </div>
 
         <div className="menu-choices">
           {isHost ? (
-            <button type="button" className="btn btn-primary menu-choice" disabled={blocker !== null || remaining === 0 || loginBlocked} onClick={onStart}>
-              <strong>Mulai</strong><span>{blocker ?? (config.fillWithBots ? 'Kursi kosong diisi bot' : 'Keempat kursi udah terisi')}</span>
+            <button type="button" className="btn btn-primary menu-choice" disabled={reason !== null} onClick={onStart}>
+              <strong>Mulai</strong><span>{reason ?? (config.fillWithBots && taken < 4 ? 'Kursi kosong diisi bot' : 'Keempat kursi udah terisi')}</span>
             </button>
           ) : (
             <p className="muted mp-note" role="status">{seat === null ? 'Tekan Duduk di kursi kosong buat ikut main.' : 'Nunggu host tekan Mulai…'}</p>
@@ -136,6 +141,17 @@ export function RoomLobby({ room, connection, seat, isHost, dailyLimitStorage, o
           <p>{Number.isFinite(remaining) ? `Jatah host hari ini: sisa ${Math.max(0, remaining - (account?.bonusMatches ?? 0))}${account?.bonusMatches ? ` +${account.bonusMatches} tabungan` : ''}` : account ? 'Jatah host: tanpa batas' : 'Host perlu masuk dulu.'}</p>
           {remaining === 0 && <><p>{DAILY_LIMIT_MESSAGE()}</p><ReferralShare onError={onToast} onToast={onToast} /></>}<AllowanceReset remaining={remaining} />
         </div>}
+        </div>
+        </div>
+
+        {isHost ? (
+          <details className="mp-fold">
+            <summary><span aria-label="Ringkasan aturan">{summary}</span><strong>Ubah aturan</strong></summary>
+            <PublicChoice config={config} onChange={patch => onConfig({ ...config, ...patch })} />
+            <RoomConfigFields config={config} onChange={patch => onConfig({ ...config, ...patch })} />
+          </details>
+        ) : <p className="mp-rules" aria-label="Ringkasan aturan">{summary}</p>}
+        {accountRow}
       </section>
       {help && <InviteHelp onClose={() => setHelp(false)} />}
     </main>
